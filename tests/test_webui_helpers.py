@@ -48,7 +48,10 @@ def test_metrics_follow_webui_authentication(tmp_path) -> None:
     assert b"seekarr_run_running 0" in response.data
     assert b"seekarr_scheduler_heartbeat_timestamp_seconds" in response.data
     assert response.headers["Cache-Control"] == "no-store"
-    assert client.get("/api/metrics", headers={"Authorization": "Basic cHJvbWV0aGV1czpwYXNzd29yZDEyMw=="}).status_code == 200
+    assert (
+        client.get("/api/metrics", headers={"Authorization": "Basic cHJvbWV0aGV1czpwYXNzd29yZDEyMw=="}).status_code
+        == 200
+    )
 
 
 def test_first_run_can_disable_password_and_remembers_choice(tmp_path) -> None:

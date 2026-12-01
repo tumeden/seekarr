@@ -149,6 +149,17 @@ Save one of those examples as `docker-compose.yml` inside the `seekarr` folder.
 
 Most users can skip this section.
 
+For uptime monitoring, `GET /health` returns HTTP 200 and `{"status":"ok"}`
+when Seekarr's web server can respond. It does not require a password and does
+not check Radarr, Sonarr, or scheduled jobs. Grafana can monitor this URL via
+an HTTP probe.
+
+Prometheus can scrape `GET /api/metrics` for the current search-cycle state
+and the scheduler's last heartbeat timestamp (when available). This endpoint
+uses the same authentication as the Web UI API. If password authentication is
+enabled, configure Prometheus `basic_auth` with any username and the Web UI
+password. Protect access to the endpoint when password authentication is off.
+
 Seekarr normally logs routine activity and errors. To change how much detail is
 logged, set `SEEKARR_LOG_LEVEL` to `DEBUG`, `INFO` (the default), `WARNING`,
 `ERROR`, or `CRITICAL`. For example, add `- SEEKARR_LOG_LEVEL=DEBUG` under

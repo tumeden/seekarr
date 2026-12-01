@@ -1,5 +1,6 @@
 import logging
 import re
+import sys
 
 KEY_PATTERNS = [
     re.compile(r"(apikey=)([^&\s]+)", flags=re.IGNORECASE),
@@ -24,6 +25,12 @@ def setup_logging(level: str) -> None:
     root = logging.getLogger()
     root.setLevel(level)
     root.handlers.clear()
-    handler = logging.StreamHandler()
-    handler.setFormatter(RedactingFormatter("%(asctime)s | %(levelname)s | %(name)s | %(message)s"))
-    root.addHandler(handler)
+    formatter = RedactingFormatter("%(asctime)s | %(levelname)s | %(name)s | %(message)s")
+    stdout_handler = logging.StreamHandler(sys.stdout)
+    stdout_handler.addFilter(lambda record: record.levelno < logging.WARNING)
+    stdout_handler.setFormatter(formatter)
+    stderr_handler = logging.StreamHandler(sys.stderr)
+    stderr_handler.setLevel(logging.WARNING)
+    stderr_handler.setFormatter(formatter)
+    root.addHandler(stdout_handler)
+    root.addHandler(stderr_handler)

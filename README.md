@@ -149,6 +149,11 @@ Save one of those examples as `docker-compose.yml` inside the `seekarr` folder.
 
 Most users can skip this section.
 
+Seekarr normally logs routine activity and errors. To change how much detail is
+logged, set `SEEKARR_LOG_LEVEL` to `DEBUG`, `INFO` (the default), `WARNING`,
+`ERROR`, or `CRITICAL`. For example, add `- SEEKARR_LOG_LEVEL=DEBUG` under
+`environment` in your Compose file. An invalid value falls back to `INFO`.
+
 If you want the files in `./data` owned by your normal Linux user, add `PUID` and `PGID` under the Seekarr service:
 
 ```yaml

@@ -8,5 +8,6 @@ services:
     # environment:
     #   - PUID=1000
     #   - PGID=1000
+    #   - SEEKARR_LOG_LEVEL=INFO
     volumes:
       - ./data:/data

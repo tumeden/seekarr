@@ -1,3 +1,4 @@
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -76,6 +77,9 @@ def default_db_path() -> str:
 
 def load_app_config(db_path: str | None = None) -> AppConfig:
     resolved_db_path = str(db_path or default_db_path()).strip() or default_db_path()
+    log_level = os.environ.get("SEEKARR_LOG_LEVEL", "INFO").strip().upper()
+    if log_level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+        log_level = "INFO"
     return AppConfig(
         db_path=resolved_db_path,
         item_retry_hours=12,
@@ -90,7 +94,7 @@ def load_app_config(db_path: str | None = None) -> AppConfig:
         rate_cap_per_instance=10,
         request_timeout_seconds=30,
         verify_ssl=True,
-        log_level="INFO",
+        log_level=log_level,
         cache_images=False,
         image_cache_retention_days=30,
     )

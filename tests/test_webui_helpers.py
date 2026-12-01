@@ -24,6 +24,36 @@ def test_is_newer_version() -> None:
     assert _is_newer_version("1.3.0", "1.2.9") is False
 
 
+def test_health_is_available_without_authentication(tmp_path) -> None:
+    app = create_app(str(tmp_path / "seekarr.db"))
+    client = app.test_client()
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.get_json() == {"status": "ok"}
+    assert response.headers["Cache-Control"] == "no-store"
+    assert client.post("/api/auth/bootstrap", json={"password": "password123"}).status_code == 200
+    assert client.get("/api/status").status_code == 401
+    assert client.get("/health").status_code == 200
+
+
+def test_metrics_follow_webui_authentication(tmp_path) -> None:
+    app = create_app(str(tmp_path / "seekarr.db"))
+    client = app.test_client()
+    assert client.get("/api/metrics").status_code == 401
+    assert client.post("/api/auth/bootstrap", json={"password": "password123"}).status_code == 200
+    assert client.get("/api/metrics").status_code == 401
+    response = client.get("/api/metrics", headers={"X-Seekarr-Password": "password123"})
+    assert response.status_code == 200
+    assert response.content_type.startswith("text/plain; version=0.0.4")
+    assert b"seekarr_run_running 0" in response.data
+    assert b"seekarr_scheduler_heartbeat_timestamp_seconds" in response.data
+    assert response.headers["Cache-Control"] == "no-store"
+    assert (
+        client.get("/api/metrics", headers={"Authorization": "Basic cHJvbWV0aGV1czpwYXNzd29yZDEyMw=="}).status_code
+        == 200
+    )
+
+
 def test_first_run_can_disable_password_and_remembers_choice(tmp_path) -> None:
     app = create_app(str(tmp_path / "seekarr.db"))
     client = app.test_client()

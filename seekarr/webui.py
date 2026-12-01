@@ -561,6 +561,35 @@ def create_app(db_path: str | None = None) -> Flask:
             return _json_unauthorized()
         return None
 
+    @app.get("/health")
+    def health() -> Any:
+        response = jsonify({"status": "ok"})
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/api/metrics")
+    def metrics() -> Any:
+        with run_state_lock:
+            running = int(bool(run_state["running"]))
+        lines = [
+            "# HELP seekarr_run_running Whether a search cycle is currently running.",
+            "# TYPE seekarr_run_running gauge",
+            f"seekarr_run_running {running}",
+            "# HELP seekarr_scheduler_heartbeat_timestamp_seconds Last scheduler heartbeat as a Unix timestamp.",
+            "# TYPE seekarr_scheduler_heartbeat_timestamp_seconds gauge",
+        ]
+        heartbeat = store.get_scheduler_heartbeat()
+        if heartbeat:
+            try:
+                timestamp = datetime.fromisoformat(heartbeat).timestamp()
+            except ValueError:
+                logger.warning("Invalid scheduler heartbeat timestamp")
+            else:
+                lines.append(f"seekarr_scheduler_heartbeat_timestamp_seconds {timestamp}")
+        response = app.response_class("\n".join(lines) + "\n", content_type="text/plain; version=0.0.4; charset=utf-8")
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     @app.get("/api/auth/status")
     def auth_status() -> Any:
         password_set = auth_mode == "password" and bool(password_hash)

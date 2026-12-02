@@ -6,8 +6,44 @@
   <title>Seekarr</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Lexend:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/css/styles.css?v=__ASSET_CACHE_KEY__"/>
+  <script>
+    (function () {
+      var KEY = "seekarr-theme";
+      var root = document.documentElement;
+      function preferred() {
+        try { var saved = localStorage.getItem(KEY); if (saved === "light" || saved === "dark") return saved; } catch (e) {}
+        return window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      }
+      function apply(theme) {
+        root.setAttribute("data-theme", theme);
+        document.querySelectorAll("[data-theme-toggle]").forEach(function (btn) {
+          btn.setAttribute("aria-pressed", theme === "light" ? "true" : "false");
+          btn.setAttribute("title", theme === "light" ? "Switch to dark mode" : "Switch to light mode");
+        });
+      }
+      apply(preferred());
+      function hasSavedChoice() {
+        try { var saved = localStorage.getItem(KEY); return saved === "light" || saved === "dark"; } catch (e) { return false; }
+      }
+      if (window.matchMedia) {
+        var mq = window.matchMedia("(prefers-color-scheme: light)");
+        var follow = function () { if (!hasSavedChoice()) apply(mq.matches ? "light" : "dark"); };
+        if (mq.addEventListener) mq.addEventListener("change", follow);
+        else if (mq.addListener) mq.addListener(follow);
+      }
+      document.addEventListener("DOMContentLoaded", function () { apply(root.getAttribute("data-theme")); });
+      document.addEventListener("click", function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest("[data-theme-toggle]") : null;
+        if (!btn) return;
+        e.preventDefault();
+        var next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
+        apply(next);
+        try { localStorage.setItem(KEY, next); } catch (err) {}
+      });
+    })();
+  </script>
 </head>
 <body class="auth-locked">
   <div class="modal auth-splash" id="auth-modal">
@@ -51,9 +87,9 @@
         <div id="delete-instance-sub" style="font-size:15px; line-height:1.45; color:var(--text-secondary);"></div>
         <div
           id="delete-instance-warning"
-          style="display:none; margin-top:12px; padding:12px; border-radius:10px; border:1px solid rgba(245, 158, 11, 0.22); background:rgba(245, 158, 11, 0.08); color:rgba(253, 230, 138, 0.96); font-size:13px; line-height:1.45;"
+          style="display:none; margin-top:12px; padding:12px; border-radius:4px; border:1px solid var(--warning-color); background:var(--well-bg); color:var(--warning-text); font-size:13px; line-height:1.45;"
         ></div>
-        <div class="subline" style="margin-top:12px; color:rgba(254, 202, 202, 0.92);">
+        <div class="subline" style="margin-top:12px; color:var(--error-text);">
           This removes the instance configuration, stored API key, schedule state, and instance-specific history.
         </div>
         <div class="field" id="delete-instance-password-field" style="margin-top:16px;">
@@ -70,7 +106,7 @@
             spellcheck="false"
           />
         </div>
-        <div class="subline" id="delete-instance-error" style="margin-top:10px; color: rgba(254, 202, 202, 0.98);"></div>
+        <div class="subline" id="delete-instance-error" style="margin-top:10px; color: var(--error-text);"></div>
       </div>
       <div class="modal-actions">
         <button class="btn-secondary" id="delete-instance-cancel" type="button">CANCEL</button>
@@ -82,8 +118,13 @@
   <div class="app">
     <aside class="sidebar">
       <div class="brand">
-        <img src="/assets/sidebar-brand.svg" alt="Seekarr search automation" class="sidebar-brand-image"/>
+        <img src="/assets/logo.svg" alt="" class="brand-mark" aria-hidden="true"/>
+        <div class="brand-text">
+          <span class="brand-name">Seekarr</span>
+          <span class="brand-tag">Search automation</span>
+        </div>
       </div>
+      <div class="nav-group-label">Overview</div>
       <nav class="sidebar-nav" aria-label="Primary">
       <a class="nav-item nav-control active" data-section="dashboard" href="#">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9"></rect><rect x="14" y="3" width="7" height="5"></rect><rect x="14" y="12" width="7" height="9"></rect><rect x="3" y="16" width="7" height="5"></rect></svg>
@@ -94,17 +135,46 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
         History
       </a>
-      <a class="nav-item nav-control" data-section="settings" href="#">
+      </nav>
+      <div class="nav-group-label">Settings</div>
+      <nav class="sidebar-nav" aria-label="Settings">
+      <a class="nav-item nav-control" data-section="settings" data-settings-tab="global" href="#">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-        Configuration
+        Global settings
+      </a>
+      <a class="nav-item nav-control" data-section="settings" data-settings-tab="radarr" href="#">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="2.18"></rect><line x1="7" y1="2" x2="7" y2="22"></line><line x1="17" y1="2" x2="17" y2="22"></line><line x1="2" y1="12" x2="22" y2="12"></line></svg>
+        Radarr
+        <span class="nav-count" id="nav-count-radarr" hidden></span>
+      </a>
+      <a class="nav-item nav-control" data-section="settings" data-settings-tab="sonarr" href="#">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"></rect><polyline points="17 2 12 7 7 2"></polyline></svg>
+        Sonarr
+        <span class="nav-count" id="nav-count-sonarr" hidden></span>
       </a>
       </nav>
-      <nav class="sidebar-nav sidebar-nav-bottom" aria-label="Help">
+      <div class="sidebar-spacer"></div>
+      <div class="nav-group-label">Help</div>
+      <nav class="sidebar-nav" aria-label="Help">
         <a class="nav-item nav-control" data-section="tips" href="#">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"></path><path d="M10 22h4"></path><path d="M12 2a7 7 0 0 0-4 12.74V16h8v-1.26A7 7 0 0 0 12 2z"></path></svg>
           Tips
         </a>
       </nav>
+
+      <div class="sidebar-footer">
+        <img src="/assets/logo.svg" alt="" class="sidebar-footer-mark" aria-hidden="true"/>
+        <div class="sidebar-footer-copy">
+          <span class="sidebar-footer-name">Seekarr</span>
+          <span class="sidebar-footer-version" id="version-chip">Version --</span>
+          <a class="update-pill" id="update-chip" href="https://github.com/tumeden/seekarr/releases/latest"
+             target="_blank" rel="noopener noreferrer" style="display:none;">Update available</a>
+        </div>
+        <button class="icon-toggle theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Toggle light or dark mode">
+          <svg class="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path></svg>
+          <svg class="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+        </button>
+      </div>
       <div class="sidebar-badges">
         <a class="sidebar-badge" href="https://github.com/tumeden/seekarr" target="_blank" rel="noopener noreferrer">GitHub</a>
         <a class="sidebar-badge" href="https://hub.docker.com/r/tumeden/seekarr" target="_blank" rel="noopener noreferrer">Docker Hub</a>
@@ -113,41 +183,38 @@
           Donate a coffee
         </a>
       </div>
-      <div class="sidebar-version">
-        <span id="version-chip">Version --</span>
-        <a id="update-chip" href="https://github.com/tumeden/seekarr/releases/latest"
-           target="_blank" rel="noopener noreferrer" style="display:none;">Update available</a>
-      </div>
     </aside>
     <main class="main">
-      <div class="content-canvas">
       <div class="mobile-nav" aria-label="Sections">
         <button class="mobile-nav-item nav-control active" data-section="dashboard" type="button">Dashboard</button>
         <button class="mobile-nav-item nav-control" data-section="runs" type="button">History</button>
         <button class="mobile-nav-item nav-control" data-section="settings" type="button">Configuration</button>
         <button class="mobile-nav-item nav-control" data-section="tips" type="button">Tips</button>
+        <button class="mobile-nav-item theme-toggle mobile-theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Toggle light or dark mode">
+          <svg class="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path></svg>
+          <svg class="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+        </button>
       </div>
-      <span class="topbar-message" id="msg"></span>
-      
-      <section class="content-section active" id="section-dashboard">
-        <div class="dashboard-header">
-          <div class="dashboard-brand">
-            <img src="/assets/logo.svg" alt="Seekarr logo" class="dashboard-brand-logo"/>
-            <div class="dashboard-brand-copy">
-              <h1>Seekarr</h1>
-              <div class="dashboard-brand-tagline">Missing + upgrade search automation</div>
-            </div>
-          </div>
+      <header class="app-topbar">
+        <div class="app-topbar-title">
+          <h1 class="app-page-title" id="page-title">Dashboard</h1>
         </div>
 
-        <div class="cards-grid" id="instance-cards"></div>
+      </header>
+      <div class="content-canvas">
+      
+      <section class="content-section active" id="section-dashboard">
+        <div class="dashboard-stream">
+          <section class="dashboard-instance-section" aria-labelledby="instances-heading">
+            <div class="dashboard-stream-heading"><div><h2 id="instances-heading">Instances</h2></div></div>
+            <div class="cards-grid" id="instance-cards"></div>
+          </section>
+          <section class="dashboard-activity-section" aria-labelledby="activity-heading">
+            <div class="dashboard-stream-heading"><div><h2 id="activity-heading">Recent searches</h2></div></div>
+            <div id="recent-actions" class="recent-actions-list">-</div>
+          </section>
 
-        <div class="card recent-actions-card">
-          <div class="section-head">
-            <h3>Recent Actions</h3>
-            <div class="subline">Across all configured instances</div>
-          </div>
-          <div id="recent-actions" class="recent-actions-list">-</div>
+
         </div>
       </section>
 
@@ -273,6 +340,14 @@
               </div>
               <div class="settings-global-preferences-grid" id="settings-auth-controls"></div>
             </div>
+            <div class="settings-global-section">
+              <h4>Seekarr API Key</h4>
+              <p class="subline">Use this key for status, metrics, and starting runs. Send it in the X-Api-Key header. Generating a new key immediately replaces the previous one.</p>
+              <button type="button" class="btn-secondary" id="generate-api-key">Generate key</button>
+              <button type="button" class="btn-secondary" id="revoke-api-key">Revoke key</button>
+              <p class="subline" id="api-key-message" role="status"></p>
+              <input id="generated-api-key" class="cfg mono" aria-label="New Seekarr API key" readonly hidden>
+            </div>
           </div>
           
           <div id="settings-instance-cards"></div>
@@ -280,54 +355,58 @@
       </section>
 
       <section class="content-section" id="section-tips">
-        <div class="tips-page">
-          <div class="tips-board-head">
-            <div>
-              <h2>Tips</h2>
-              <div class="subline">Recommended, but not required.</div>
+        <div class="tips-list">
+          <article class="tip-item">
+            <div class="tip-name"><h2>Radarr &amp; Sonarr</h2><span>Failed downloads</span></div>
+            <div class="tip-instruction">
+              <p>Turn off <strong>Redownload Failed</strong> so Radarr or Sonarr skips the immediate replacement search when a download fails. Seekarr already searches for monitored movies and episodes that are still missing. If several downloads fail together, Seekarr can spread the replacement searches across scheduled runs, giving your download client time to work through its queue.</p>
+              <p class="tip-location">Settings / Download Clients / Redownload Failed</p>
             </div>
-          </div>
-
-          <div class="tips-thread-list">
-            <article class="tips-thread">
-              <div class="tips-thread-index">01</div>
-              <div class="tips-thread-main">
-                <div class="tips-thread-title">Sonarr/Radarr: Stop immediate failed-download retries</div>
-                <div class="tips-thread-path">Radarr/Sonarr -> Settings -> Download Clients -> uncheck Redownload Failed</div>
-                <div class="tips-thread-reply">
-                  <strong>Why:</strong> failed releases can cause Radarr/Sonarr to search again immediately. If that happens repeatedly, it can create noisy retry bursts and make your indexers work harder than they need to.
-                </div>
-                <div class="tips-thread-reply">
-                  Letting Seekarr handle retry timing keeps failed-download searches coordinated with your scheduled runs, rate caps, retry windows, and per-run limits.
-                </div>
-              </div>
-            </article>
-
-            <article class="tips-thread">
-              <div class="tips-thread-index">02</div>
-              <div class="tips-thread-main">
-                <div class="tips-thread-title">SEERR: Add monitored items without searching right away</div>
-                <div class="tips-thread-path">SEERR -> Services -> edit Radarr/Sonarr -> uncheck Automatic Search</div>
-                <div class="tips-thread-reply">
-                  <strong>Why:</strong> SEERR typically runs all of its searches at once. If someone requests a lot of shows or movies, that can send dozens or hundreds of indexer searches in a short burst.
-                </div>
-                <div class="tips-thread-reply">
-                  Disabling Automatic Search lets SEERR add the items to Radarr/Sonarr as monitored, then Seekarr handles the searching at a paced interval using your configured limits.
-                </div>
-              </div>
-            </article>
-
-          </div>
+          </article>
+          <article class="tip-item">
+            <div class="tip-name"><h2>Seerr</h2><span>New requests</span></div>
+            <div class="tip-instruction">
+              <p>Turn off <strong>Automatic Search</strong> for each service. Seerr still adds approved requests to Radarr or Sonarr. If someone requests five seasons at once, approval won’t trigger a search for all five. Seekarr can search for the missing episodes in batches on your schedule, so the downloads don’t all land in your client at once. It also checks Sonarr’s download queue and skips episodes already queued.</p>
+              <p class="tip-location">Services / Edit Radarr or Sonarr / Automatic Search</p>
+            </div>
+          </article>
         </div>
       </section>
       </div>
     </main>
   </div>
+  <div class="run-status" id="msg" role="status" aria-live="polite"></div>
   <div class="settings-save-fab" id="settings-save-fab">
     <span class="subline" id="settings-msg"></span>
     <button class="btn-primary save-button" id="save-settings" type="button">SAVE CONFIGURATION</button>
   </div>
   <div class="toast-stack" id="toast-stack"></div>
+  <div id="ob-spotlight" hidden></div>
+  <svg id="ob-leader" aria-hidden="true"><line/><circle r="3"/></svg>
+  <aside id="ob-coach" class="modal-card" aria-label="Guided tour" hidden>
+    <div aria-live="polite"><small></small><p id="ob-instruction"></p></div>
+    <button type="button" class="btn-secondary">Skip tour</button>
+    <button type="button" class="btn-primary" id="ob-continue" hidden>Continue</button>
+  </aside>
+  <dialog class="modal-card" id="onboarding" aria-labelledby="ob-title">
+    <p class="ob-step"></p><h2 id="ob-title"></h2>
+    <form>
+      <section id="ob-choice">
+        <p>Select the services you want Seekarr to search.</p>
+        <label><input type="checkbox" value="radarr"> Radarr · Movies</label>
+        <label><input type="checkbox" value="sonarr"> Sonarr · TV series</label>
+      </section>
+      <section id="ob-connect" hidden>
+        <label>Server address<input name="address" class="cfg mono" type="url"></label>
+        <p>Use the full address that Seekarr can reach, including the port.</p>
+        <label>API key<input name="key" class="cfg mono" type="password" autocomplete="off"></label>
+        <p>In your server, open Settings → General → Security and copy the API key.</p>
+      </section>
+      <p id="ob-feedback" class="ob-message" role="status"></p>
+      <footer class="modal-actions"><button type="button" id="ob-skip" class="btn-secondary">Skip setup</button><button type="button" id="ob-back" class="btn-secondary">Back</button><button type="submit" class="primary"></button></footer>
+    </form>
+  </dialog>
+  <script src="/assets/js/onboarding.js?v=__ASSET_CACHE_KEY__" defer></script>
   <script src="/assets/js/state.js?v=__ASSET_CACHE_KEY__" defer></script>
   <script src="/assets/js/auth.js?v=__ASSET_CACHE_KEY__" defer></script>
   <script src="/assets/js/utils/common.js?v=__ASSET_CACHE_KEY__" defer></script>

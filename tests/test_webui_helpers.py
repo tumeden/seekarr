@@ -1,3 +1,7 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
 import seekarr.webui as webui_module
 from seekarr.state import StateStore
 from seekarr.webui import _hash_password, _is_newer_version, _parse_semver_tuple, _verify_password, create_app
@@ -9,6 +13,45 @@ def test_password_hash_roundtrip() -> None:
     assert hashed.startswith("pbkdf2_sha256$")
     assert _verify_password(password, hashed) is True
     assert _verify_password("wrong-password", hashed) is False
+
+
+def test_scheduler_rereads_deadline_after_sleep(tmp_path, monkeypatch) -> None:
+    db = str(tmp_path / "scheduler.db")
+    store = StateStore(db)
+    store.upsert_ui_instance_settings(
+        "radarr",
+        1,
+        {
+            "enabled": 1,
+            "arr_url": "http://localhost:7878",
+            "quiet_hours_enabled": 0,
+        },
+    )
+    store.set_arr_api_key("radarr", 1, "test")
+    now = datetime.now(timezone.utc)
+    store.set_next_sync_time("radarr", 1, (now + timedelta(hours=6)).isoformat())
+    threads = {}
+    monkeypatch.setattr(webui_module.threading.Thread, "start", lambda thread: threads.update({thread.name: thread}))
+    create_app(db)
+    sleeps = []
+
+    def reschedule(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) > 1:
+            pytest.fail("Scheduler kept sleeping after the instance became due")
+        store.set_next_sync_time("radarr", 1, (now - timedelta(seconds=1)).isoformat())
+
+    class RunStarted(BaseException):
+        pass
+
+    def start_run(*args, **kwargs):
+        raise RunStarted()
+
+    monkeypatch.setattr(webui_module.time, "sleep", reschedule)
+    monkeypatch.setattr(webui_module.Engine, "run_instance", start_run)
+    with pytest.raises(RunStarted):
+        threads["webui-autorun-radarr-1"].run()
+    assert sleeps == [30.0]
 
 
 def test_parse_semver_tuple() -> None:
@@ -34,6 +77,27 @@ def test_health_is_available_without_authentication(tmp_path) -> None:
     assert client.post("/api/auth/bootstrap", json={"password": "password123"}).status_code == 200
     assert client.get("/api/status").status_code == 401
     assert client.get("/health").status_code == 200
+
+
+def test_api_key_lifecycle(tmp_path) -> None:
+    db = str(tmp_path / "seekarr.db")
+    client = create_app(db).test_client()
+    admin = {"X-Seekarr-Password": "password123"}
+    assert client.post("/api/auth/key", json={}).status_code == 401
+    client.post("/api/auth/bootstrap", json={"password": "password123"})
+    response = client.post("/api/auth/key", headers=admin, json={})
+    assert response.headers["Cache-Control"] == "no-store"
+    headers = {"X-Api-Key": response.get_json()["api_key"]}
+    client = create_app(db).test_client()
+    assert client.get("/api/metrics", headers=headers).status_code == 200
+    assert client.get("/api/settings", headers=headers).status_code == 403
+    assert client.delete("/api/auth/key", headers=headers, json={}).status_code == 403
+    replacement = client.post("/api/auth/key", headers=admin, json={}).get_json()["api_key"]
+    assert client.get("/api/metrics", headers=headers).status_code == 401
+    headers["X-Api-Key"] = replacement
+    assert client.get("/api/metrics", headers=headers).status_code == 200
+    assert client.delete("/api/auth/key", headers=admin, json={}).status_code == 200
+    assert client.get("/api/metrics", headers=headers).status_code == 401
 
 
 def test_metrics_follow_webui_authentication(tmp_path) -> None:
@@ -378,3 +442,49 @@ def test_media_cache_clear_endpoint_removes_files_and_local_refs(tmp_path) -> No
     assert not (cache_dir / name).exists()
     row = store.get_recent_search_actions("radarr", 1, limit=1)[0]
     assert row["cover_url"] == ""
+
+
+def test_slow_media_lookups_leave_settings_available(tmp_path, monkeypatch) -> None:
+    """Slow external media requests must not consume all web workers."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    db_path = tmp_path / "seekarr.db"
+    store = StateStore(str(db_path))
+    store.upsert_ui_instance_settings(
+        "radarr", 1, {"instance_name": "Test", "enabled": False, "arr_url": "http://radarr.invalid"}
+    )
+    store.set_arr_api_key("radarr", 1, "secret")
+    app = create_app(str(db_path))
+    with app.test_client() as client:
+        assert client.post("/api/auth/bootstrap", json={"password": "password123"}).status_code == 200
+    headers = {"X-Seekarr-Password": "password123"}
+    started = threading.Barrier(3)
+    release = threading.Event()
+
+    def slow_lookup(*args, **kwargs):
+        started.wait(timeout=5)
+        assert release.wait(timeout=5)
+        return {"cover_url": "", "item_url": "http://radarr.invalid/movie/test"}
+
+    monkeypatch.setattr(webui_module, "resolve_item_meta_by_key", slow_lookup)
+
+    def request_item(key):
+        with app.test_client() as client:
+            return client.get(
+                f"/api/item_meta?app=radarr&instance_id=1&item_key=movie:{key}", headers=headers
+            ).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(request_item, key) for key in (1, 2)]
+        try:
+            started.wait(timeout=5)
+            with app.test_client() as client:
+                assert (
+                    client.get("/api/item_meta?app=radarr&instance_id=1&item_key=movie:3", headers=headers).status_code
+                    == 503
+                )
+                assert client.get("/api/settings", headers=headers).status_code == 200
+        finally:
+            release.set()
+        assert [future.result(timeout=5) for future in futures] == [200, 200]

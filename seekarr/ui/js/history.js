@@ -8,31 +8,70 @@
       const rowClass = row.item_key ? 'history-entry' : 'history-entry no-cover';
       const dateLabel = fmtTime(row.occurred_at, { includeTime: false }) || '-';
       const timeLabel = fmtTime(row.occurred_at, { includeSeconds: false, omitDate: true }) || '';
-      const coverWrapClass = (row.item_key && coverUrl) ? '' : ' is-empty';
+      const coverWrapClass = coverUrl ? "" : " is-empty";
+      const initial = String(row.title || "?").trim().charAt(0).toUpperCase() || "?";
       const coverHtml = coverUrl
         ? `<img class="history-entry-cover" src="${safe(coverUrl)}" alt="" loading="eager" fetchpriority="high" decoding="async">`
-        : '';
-      const buttonAttrs = itemUrl ? ` data-item-url="${safe(itemUrl)}"` : '';
+        : "";
+      const buttonAttrs = itemUrl ? ` data-item-url="${safe(itemUrl)}"` : "";
+      const kindChip = kindMeta.label ? `<span class="history-poster-kind history-poster-kind-${safe(kindMeta.className)}">${safe(kindMeta.label)}</span>` : "";
+      const typeLabel = kindMeta.typeLabel ? `<span>${safe(kindMeta.typeLabel)}</span>` : "";
       return `
-        <article class="history-list-item">
-          <div class="history-entry-stamp mono" title="${safe(fmtTime(row.occurred_at) || '')}">
-            <div class="history-time-date">${safe(dateLabel)}</div>
-            <div class="history-time-clock">${safe(timeLabel)}</div>
-          </div>
-          <div class="${rowClass}" data-app="${safe(appType)}" data-instance-id="${safe(String(instanceId))}" data-item-key="${safe(String(row.item_key || ''))}" data-cover-url="${safe(coverUrl)}">
-            <div class="history-entry-cover-wrap${coverWrapClass}">${coverHtml}</div>
+        <article class="history-list-item history-poster">
+          <div class="${rowClass}" data-app="${safe(appType)}" data-instance-id="${safe(String(instanceId))}" data-item-key="${safe(String(row.item_key || ""))}" data-cover-url="${safe(coverUrl)}">
+            <div class="history-poster-art">
+              <div class="history-entry-cover-wrap${coverWrapClass}" data-initial="${safe(initial)}">${coverHtml}</div>
+              ${kindChip}
+            </div>
             <div class="history-entry-main">
-              <button class="history-entry-title history-entry-link" type="button"${buttonAttrs} onclick='openRecentActionItem(${itemOpenArgs}); return false;'>${safe(row.title || 'Untitled search')}</button>
-              <div class="history-entry-meta">${renderActionMetaBadges(kindMeta)}</div>
+              <button class="history-entry-title history-entry-link" type="button"${buttonAttrs} onclick='openRecentActionItem(${itemOpenArgs}); return false;'>${safe(row.title || "Untitled search")}</button>
+              <div class="history-poster-meta">${typeLabel}<span class="mono" title="${safe(fmtTime(row.occurred_at) || "")}">${safe(timeLabel)}</span></div>
+              <div class="history-time-date">${safe(dateLabel)}</div>
             </div>
           </div>
         </article>`;
     }
 
+    function historyDayLabel(row) {
+      return fmtTime(row.occurred_at, { includeTime: false }) || 'Unknown date';
+    }
+
+    function historyRowsHtml(list, rows, activeInst, start, end) {
+      let lastDay = list ? String(list.dataset.lastDay || '') : '';
+      let html = '';
+      rows.slice(start, end).forEach(row => {
+        const day = historyDayLabel(row);
+        if (day !== lastDay) {
+          html += `<div class="history-day" role="heading" aria-level="3">${safe(day)}</div>`;
+          lastDay = day;
+        }
+        html += historyRowHtml(row, activeInst);
+      });
+      if (list) list.dataset.lastDay = lastDay;
+      return { html, lastDay };
+    }
+
+    function historyFilterState() {
+      if (!window.historyFilter) window.historyFilter = { q: '', kind: '' };
+      return window.historyFilter;
+    }
+
+    function filterHistoryRows(rows) {
+      const f = historyFilterState();
+      const q = String(f.q || '').trim().toLowerCase();
+      const kind = String(f.kind || '');
+      if (!q && !kind) return rows;
+      return rows.filter(row => {
+        if (kind && actionKindMeta(row.action_kind, row.item_key).label !== kind) return false;
+        if (q && !String(row.title || '').toLowerCase().includes(q)) return false;
+        return true;
+      });
+    }
+
     function appendHistoryRows(root, rows, activeInst, start, end) {
       const list = root.querySelector('.history-list');
       if (!list) return;
-      const html = rows.slice(start, end).map(row => historyRowHtml(row, activeInst)).join('');
+      const { html } = historyRowsHtml(list, rows, activeInst, start, end);
       if (html) list.insertAdjacentHTML('beforeend', html);
       settleActionCoverPaint(list);
       hydrateActionMediaRows(list);
@@ -99,6 +138,7 @@
       const runsWrap = document.getElementById('runs-wrap');
       const sh = data.search_history || {};
       if (!window.historyVisibleRows) window.historyVisibleRows = {};
+      const filter = historyFilterState();
 
       const BATCH_SIZE = 48;
       const historyInstances = instances.filter(inst => {
@@ -118,74 +158,130 @@
           : '';
       }
 
-      let tabsHtml = '<div class="history-tabs">';
-      historyInstances.forEach(inst => {
-        const key = `${inst.app}:${inst.instance_id}`;
-        const isActive = (window.historyActiveTab === key);
-        tabsHtml += `<button class="tab-btn history-tab ${isActive ? 'active' : ''}" onclick='window.setHistoryTab(${JSON.stringify(key)}); return false;' type="button">${safe(inst.app).toUpperCase()} - ${safe(inst.instance_name)}</button>`;
-      });
-      tabsHtml += '</div>';
-
-      let contentHtml = '';
       const activeInst = historyInstances.find(inst => `${inst.app}:${inst.instance_id}` === window.historyActiveTab);
-      if (activeInst) {
-        const key = window.historyActiveTab;
-        const rows = sh[key] || [];
-        const visibleRows = Math.min(rows.length, Math.max(BATCH_SIZE, Number(window.historyVisibleRows[key] || BATCH_SIZE)));
-        window.historyVisibleRows[key] = visibleRows;
-        const renderKey = JSON.stringify({
-          tabs: historyInstances.map(inst => `${inst.app}:${inst.instance_id}:${inst.instance_name || ''}`),
-          active: key,
-          visibleRows,
-          total: rows.length,
-          rows: rows.slice(0, visibleRows).map(row => [
-            row.id || '',
-            row.item_key || '',
-            row.item_url || '',
-            row.cover_url || '',
-            row.title || '',
-            row.occurred_at || '',
-          ]),
-        });
-        if (!force && runsWrap.innerHTML && renderKey === lastHistoryRenderKey) {
-          attachHistoryInfiniteLoader(runsWrap, key, rows, activeInst);
-          return;
-        }
-        lastHistoryRenderKey = renderKey;
-
-        const body = rows.length
-          ? rows.slice(0, visibleRows).map(row => historyRowHtml(row, activeInst)).join('')
-          : `<div class="mono history-empty">No searches recorded yet.</div>`;
-
-        contentHtml = `
-          <div class="card history-card">
-            <div class="history-list-wrap">
-              <div class="history-list-note">Times shown in ${safe(getTimeZoneLabel())}</div>
-              <div class="history-list">${body}</div>
-            </div>
-            <div class="history-load-panel">
-              <div class="history-load-status">Showing ${Math.min(visibleRows, rows.length)} of ${rows.length} entries</div>
-            </div>
-            <div class="history-scroll-sentinel" aria-hidden="true"></div>
-          </div>`;
-      } else {
-        const renderKey = JSON.stringify({ tabs: [], active: '', visibleRows: 0, total: 0, rows: [] });
+      if (!activeInst) {
+        const renderKey = JSON.stringify({ empty: true });
         if (!force && runsWrap.innerHTML && renderKey === lastHistoryRenderKey) return;
         lastHistoryRenderKey = renderKey;
-        contentHtml = `
-          <div class="card history-card">
-            <div class="mono history-empty">No searches recorded yet.</div>
+        runsWrap.innerHTML = `
+          <div class="card history-card history-empty-card">
+            <div class="history-empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+            </div>
+            <div class="history-empty">No searches recorded yet.</div>
           </div>`;
-        tabsHtml = '';
+        return;
       }
 
-      runsWrap.innerHTML = tabsHtml + contentHtml;
+      const key = window.historyActiveTab;
+      const allRows = sh[key] || [];
+      const rows = filterHistoryRows(allRows);
+      const visibleRows = Math.min(rows.length, Math.max(BATCH_SIZE, Number(window.historyVisibleRows[key] || BATCH_SIZE)));
+      window.historyVisibleRows[key] = visibleRows;
+      const renderKey = JSON.stringify({
+        tabs: historyInstances.map(inst => `${inst.app}:${inst.instance_id}:${inst.instance_name || ''}:${(sh[`${inst.app}:${inst.instance_id}`] || []).length}`),
+        active: key,
+        filter,
+        visibleRows,
+        total: rows.length,
+        rows: rows.slice(0, visibleRows).map(row => [
+          row.id || '',
+          row.item_key || '',
+          row.item_url || '',
+          row.cover_url || '',
+          row.title || '',
+          row.occurred_at || '',
+        ]),
+      });
+      if (!force && runsWrap.innerHTML && renderKey === lastHistoryRenderKey) {
+        attachHistoryInfiniteLoader(runsWrap, key, rows, activeInst);
+        return;
+      }
+      lastHistoryRenderKey = renderKey;
+
+      const sourcesHtml = historyInstances.map(inst => {
+        const instKey = `${inst.app}:${inst.instance_id}`;
+        const count = (sh[instKey] || []).length;
+        const isActive = instKey === key;
+        return `
+          <button class="history-tab-item ${isActive ? 'active' : ''}" data-app="${safe(inst.app)}" onclick='window.setHistoryTab(${JSON.stringify(instKey)}); return false;' type="button" role="tab" aria-selected="${isActive ? 'true' : 'false'}">
+            <span class="history-tab-app">${safe(inst.app).toUpperCase()}</span>
+            <span class="history-tab-name">${safe(inst.instance_name)}</span>
+            <span class="history-tab-count mono">${count}</span>
+          </button>`;
+      }).join('');
+
+      const kinds = [];
+      allRows.forEach(row => {
+        const label = actionKindMeta(row.action_kind, row.item_key).label;
+        if (label && !kinds.includes(label)) kinds.push(label);
+      });
+      const kindOptions = [`<option value="">All types</option>`]
+        .concat(kinds.map(k => `<option value="${safe(k)}" ${filter.kind === k ? 'selected' : ''}>${safe(k)}</option>`))
+        .join('');
+
+      let bodyHtml;
+      if (rows.length) {
+        bodyHtml = historyRowsHtml(null, rows, activeInst, 0, visibleRows).html;
+      } else if (allRows.length) {
+        bodyHtml = '<div class="history-empty">No searches match this filter.</div>';
+      } else {
+        bodyHtml = '<div class="history-empty">No searches recorded yet.</div>';
+      }
+
+      runsWrap.innerHTML = `
+        <div class="history-v3">
+          <div class="history-tabs-bar" role="tablist" aria-label="Instances">${sourcesHtml}</div>
+          <div class="history-filterbar">
+            <div class="history-search">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+              <input class="cfg" id="history-search" type="search" placeholder="Search by title..." value="${safe(filter.q || '')}" autocomplete="off" aria-label="Filter history by title"/>
+            </div>
+            <select class="cfg history-kind-select" id="history-kind" aria-label="Filter by type">${kindOptions}</select>
+            <div class="history-filter-note">Times in ${safe(getTimeZoneLabel())}</div>
+          </div>
+          <div class="history-list history-poster-grid">${bodyHtml}</div>
+          <div class="history-load-panel">
+            <div class="history-load-status">${rows.length ? `Showing ${Math.min(visibleRows, rows.length)} of ${rows.length} entries` : ''}</div>
+          </div>
+          <div class="history-scroll-sentinel" aria-hidden="true"></div>
+        </div>`;
+
+      const kindSelect = runsWrap.querySelector('#history-kind');
+      if (kindSelect) kindSelect.addEventListener('change', () => window.setHistoryKind(kindSelect.value));
+
+      const list = runsWrap.querySelector('.history-list');
+      if (list && rows.length) list.dataset.lastDay = historyDayLabel(rows[Math.max(0, visibleRows - 1)]);
+      const search = runsWrap.querySelector('#history-search');
+      if (search) {
+        search.addEventListener('input', () => {
+          const pos = search.selectionStart;
+          historyFilterState().q = search.value;
+          if (!window.historyVisibleRows) window.historyVisibleRows = {};
+          window.historyVisibleRows[key] = BATCH_SIZE;
+          if (!statusData) return;
+          const all = Array.isArray(statusData.config?.instances) ? statusData.config.instances : [];
+          renderHistorySection(statusData, all, true);
+          const next = document.getElementById('history-search');
+          if (next) {
+            next.focus();
+            try { next.setSelectionRange(pos, pos); } catch (e) {}
+          }
+        });
+      }
       settleActionCoverPaint(runsWrap);
       hydrateActionMediaRows(runsWrap);
-      if (activeInst) {
-        attachHistoryInfiniteLoader(runsWrap, window.historyActiveTab, sh[window.historyActiveTab] || [], activeInst);
-      }
+      attachHistoryInfiniteLoader(runsWrap, key, rows, activeInst);
     }
+
+    window.setHistoryKind = function setHistoryKind(kind) {
+      historyFilterState().kind = String(kind || '');
+      if (!window.historyVisibleRows) window.historyVisibleRows = {};
+      if (window.historyActiveTab) window.historyVisibleRows[window.historyActiveTab] = 48;
+      if (!statusData) return;
+      const instances = Array.isArray(statusData.config?.instances) ? statusData.config.instances : [];
+      renderHistorySection(statusData, instances, true);
+    };
 
     window.setHistoryTab = function setHistoryTab(key) {
       if (window.historyIntersectionObserver) {
@@ -199,6 +295,7 @@
       }
       if (!window.historyVisibleRows) window.historyVisibleRows = {};
       window.historyActiveTab = key;
+      historyFilterState().kind = "";
       window.historyVisibleRows[key] = 48;
       if (!statusData) return;
       const instances = Array.isArray(statusData.config?.instances) ? statusData.config.instances : [];

@@ -104,6 +104,10 @@ class StateStore:
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY (app_type, instance_id)
                 );
+                CREATE TABLE IF NOT EXISTS seekarr_api_key (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    digest TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS webui_auth (
                     id INTEGER PRIMARY KEY CHECK (id = 1),
                     password_hash TEXT NOT NULL,
@@ -197,6 +201,18 @@ class StateStore:
             auth_cols = {row["name"] for row in conn.execute("PRAGMA table_info(webui_auth)").fetchall()}
             if "auth_mode" not in auth_cols:
                 conn.execute("ALTER TABLE webui_auth ADD COLUMN auth_mode TEXT NOT NULL DEFAULT 'password'")
+
+    def get_api_key_digest(self) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT digest FROM seekarr_api_key WHERE id = 1").fetchone()
+        return row["digest"] if row else None
+
+    def set_api_key_digest(self, digest: str | None) -> None:
+        with self._connect() as conn:
+            if digest is None:
+                conn.execute("DELETE FROM seekarr_api_key WHERE id = 1")
+            else:
+                conn.execute("INSERT OR REPLACE INTO seekarr_api_key(id, digest) VALUES(1, ?)", (digest,))
 
     def get_webui_password_hash(self) -> str | None:
         with self._connect() as conn:

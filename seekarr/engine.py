@@ -892,6 +892,8 @@ class Engine:
             dt = datetime.fromisoformat(next_sync)
         except ValueError:
             return True
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
         return datetime.now(timezone.utc) >= dt
 
     def run_cycle(

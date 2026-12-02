@@ -118,10 +118,15 @@
       if (recentItemMetaCache.has(cacheKey)) return recentItemMetaCache.get(cacheKey);
       if (recentItemMetaInflight.has(cacheKey)) return recentItemMetaInflight.get(cacheKey);
       const pending = (async () => {
-        const resp = await apiFetch(
-          `/api/item_meta?app=${encodeURIComponent(String(appType))}&instance_id=${encodeURIComponent(String(instanceId))}&item_key=${encodeURIComponent(String(itemKey || ''))}`,
-          { cache: 'default' }
-        );
+        let resp;
+        for (let attempt = 0; attempt < 30; attempt++) {
+          resp = await apiFetch(
+            `/api/item_meta?app=${encodeURIComponent(String(appType))}&instance_id=${encodeURIComponent(String(instanceId))}&item_key=${encodeURIComponent(String(itemKey || ''))}`,
+            { cache: 'default' }
+          );
+          if (resp.status !== 503 || attempt === 29) break;
+          await new Promise(resolve => setTimeout(resolve, 2000));
+        }
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error(data.error || `meta ${resp.status}`);
         const coverUrl = String(data?.cover_url || '').trim();
@@ -199,12 +204,14 @@
             wrap.innerHTML = `<img class="${imageClass}" src="${String(meta.cover_url)}" alt="" loading="eager" fetchpriority="high" decoding="async">`;
             wrap.classList.remove('is-empty');
             row.classList.remove('no-cover');
-          } else if (wrap) {
+          } else if (wrap && !existingCoverUrl) {
             row.classList.add('no-cover');
             wrap.classList.add('is-empty');
             wrap.innerHTML = '';
           }
         } catch (e) {
+          // Keep a cover we already had; only show the empty state when there was none.
+          if (existingCoverUrl) return;
           const wrap = row.querySelector('.recent-action-cover-wrap, .history-entry-cover-wrap');
           row.classList.add('no-cover');
           if (wrap) {
@@ -474,5 +481,16 @@
       document.querySelectorAll('.content-section').forEach(s => s.classList.remove('active'));
       document.getElementById(`section-${name}`)?.classList.add('active');
       document.querySelectorAll('.nav-control').forEach(a => a.classList.remove('active'));
-      document.querySelectorAll(`.nav-control[data-section="${name}"]`).forEach(a => a.classList.add('active'));
+      document.querySelectorAll(`.nav-control[data-section="${name}"]`).forEach(a => {
+        const tab = a.getAttribute('data-settings-tab');
+        if (tab && tab !== (window.settingsActiveTab || 'global')) return;
+        a.classList.add('active');
+      });
+      const title = { dashboard: 'Dashboard', runs: 'History', settings: 'Configuration', tips: 'Tips' }[name];
+      if (title) {
+        const titleEl = document.getElementById('page-title');
+        if (titleEl) titleEl.textContent = title;
+        document.title = `${title} · Seekarr`;
+      }
+      document.body.setAttribute('data-section', name);
     }

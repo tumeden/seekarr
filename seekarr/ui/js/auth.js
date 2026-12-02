@@ -56,6 +56,38 @@
       return fetch(url, o);
     }
 
+    async function manageApiKey(generate) {
+      const output = document.getElementById('generated-api-key');
+      const message = document.getElementById('api-key-message');
+      const buttons = [document.getElementById('generate-api-key'), document.getElementById('revoke-api-key')];
+      if (!window.confirm(generate ? 'Generate a key and replace any existing key?' : 'Revoke the current API key?')) return;
+      buttons.forEach(button => button.disabled = true);
+      output.value = '';
+      output.hidden = true;
+      try {
+        const response = await apiFetch('/api/auth/key', {
+          method: generate ? 'POST' : 'DELETE',
+          headers: {'Content-Type': 'application/json'},
+          body: '{}'
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'API key update failed.');
+        message.textContent = generate ? 'Copy your key now. It is shown only once.' : 'API key revoked.';
+        if (generate) {
+          output.value = data.api_key;
+          output.hidden = false;
+          output.select();
+        }
+      } catch (error) {
+        message.textContent = error.message;
+      } finally {
+        buttons.forEach(button => button.disabled = false);
+      }
+    }
+
+    document.getElementById('generate-api-key').addEventListener('click', () => manageApiKey(true));
+    document.getElementById('revoke-api-key').addEventListener('click', () => manageApiKey(false));
+
     function showAuthModal(mode) {
       const modal = document.getElementById('auth-modal');
       const sub = document.getElementById('auth-sub');
@@ -256,11 +288,29 @@
       }
     }
 
+    let authSettingsRequest = 0;
     async function loadAuthSettings() {
       const statusEl = document.getElementById('settings-auth-status');
       const controls = document.getElementById('settings-auth-controls');
       if (!statusEl || !controls) return;
-      const st = await fetch('/api/auth/status', { cache: 'no-store' }).then(r => r.json()).catch(() => ({}));
+      const request = ++authSettingsRequest;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10000);
+      let st;
+      try {
+        const response = await fetch('/api/auth/status', { cache: 'no-store', signal: controller.signal });
+        if (!response.ok) throw new Error('Password settings request failed');
+        st = await response.json();
+      } catch (err) {
+        if (request === authSettingsRequest) {
+          statusEl.textContent = 'Could not load password settings. Reopen settings to retry.';
+          controls.innerHTML = '';
+        }
+        return;
+      } finally {
+        clearTimeout(timer);
+      }
+      if (request !== authSettingsRequest) return;
       const enabled = !!st.password_enabled;
       statusEl.textContent = enabled ? 'Password protection is enabled.' : 'Password protection is disabled. Anyone who can reach this Web UI can use it.';
       controls.innerHTML = `

@@ -69,6 +69,10 @@ Seekarr helps when:
   <img src="./docs/screenshots/seekarr-login.png" alt="Seekarr login screen" width="100%"/>
 </p>
 
+On your first run, choose Radarr or Sonarr on the dashboard. Enter the server URL and API key, test the connection, then enable the instance and save your configuration.
+
+![First Sonarr connection with in-place setup guidance](./docs/screenshots/seekarr-first-connection.png)
+
 </details>
 
 ## What It Does
@@ -159,6 +163,19 @@ and the scheduler's last heartbeat timestamp (when available). This endpoint
 uses the same authentication as the Web UI API. If password authentication is
 enabled, configure Prometheus `basic_auth` with any username and the Web UI
 password. Protect access to the endpoint when password authentication is off.
+
+For scripts and dashboards, open **Settings → Seekarr API Key**, generate a key,
+and copy it before leaving the page. Send it in the `X-Api-Key` header for
+`GET /api/status`, `GET /api/metrics`, `POST /api/run`, or `POST /api/run_instance`.
+For example, with your key in the `SEEKARR_API_KEY` shell variable:
+
+```sh
+curl -H "X-Api-Key: $SEEKARR_API_KEY" http://localhost:8788/api/metrics
+```
+
+Generating a replacement or revoking the key takes effect immediately. Enable
+the Web UI password to require credentials for these routes. With **No Password**
+selected, scripts can also call them anonymously.
 
 Seekarr normally logs routine activity and errors. To change how much detail is
 logged, set `SEEKARR_LOG_LEVEL` to `DEBUG`, `INFO` (the default), `WARNING`,

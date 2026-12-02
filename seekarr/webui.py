@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from flask import Flask, jsonify, request, send_file
+from requests import exceptions as request_errors
 
 from .arr import ArrClient, ArrRequestError
 from .config import ArrConfig, ArrSyncInstanceConfig, RuntimeConfig, load_runtime_config
@@ -134,6 +135,35 @@ def _normalize_arr_url(value: Any, app_type: str, instance_id: int) -> str:
         raise ValueError(f"{app_type.title()} instance #{instance_id} URL must not include query strings or fragments")
     normalized_path = parts.path.rstrip("/")
     return urlunsplit((parts.scheme.lower(), parts.netloc, normalized_path, "", ""))
+
+
+def _connection_failure(exc: ArrRequestError, address: str, app: str) -> tuple[str, str]:
+    cause = exc.__cause__
+    name = app.title()
+    if isinstance(cause, request_errors.HTTPError) and cause.response is not None:
+        status = cause.response.status_code
+        if status in (401, 403):
+            return "key", f"Access denied (HTTP {status}). Check the API key in {name} Settings > General > Security."
+        if status == 404:
+            return "address", f"The server answered, but the {name} API was not found. Check the port and URL base."
+        return "address", f"The server returned HTTP {status}. Check the server or reverse proxy."
+    if isinstance(cause, request_errors.SSLError):
+        return "address", "HTTPS negotiation failed. Check the address scheme and the server certificate."
+    if isinstance(cause, request_errors.Timeout):
+        return "address", "The server timed out. Check that Seekarr can reach this address."
+    if isinstance(cause, request_errors.ConnectionError):
+        parts = urlsplit(address)
+        if parts.port is None:
+            port = 7878 if app == "radarr" else 8989
+            return (
+                "address",
+                f"Could not reach the server. If you connect directly to {name}, include its port (usually :{port}).",
+            )
+        return (
+            "address",
+            f"Could not reach the server on port {parts.port}. Check the hostname, port and that {name} is running.",
+        )
+    return "address", f"The server did not return a valid {name} API response. Check the address and URL base."
 
 
 def _normalize_quiet_hours_enabled(value: Any) -> bool:
@@ -495,6 +525,7 @@ def create_app(db_path: str | None = None) -> Flask:
         "js/auth.js",
         "js/dashboard.js",
         "js/history.js",
+        "js/onboarding.js",
         "js/init.js",
         "js/refresh.js",
         "js/settings.js",
@@ -541,6 +572,14 @@ def create_app(db_path: str | None = None) -> Flask:
         if not request.path.startswith("/api/"):
             return None
         if request.path in ("/api/auth/status", "/api/auth/bootstrap"):
+            return None
+        api_key = request.headers.get("X-Api-Key")
+        if api_key is not None:
+            digest = store.get_api_key_digest()
+            if not digest or not hmac.compare_digest(digest, hashlib.sha256(api_key.encode()).hexdigest()):
+                return _json_unauthorized()
+            if request.endpoint not in {"metrics", "status", "run_now", "run_instance"}:
+                return jsonify({"error": "This endpoint requires Web UI access"}), 403
             return None
         if auth_mode == "none":
             return None
@@ -620,6 +659,16 @@ def create_app(db_path: str | None = None) -> Flask:
         auth_mode = "password"
         return jsonify({"ok": True, "password_set": True})
 
+    @app.route("/api/auth/key", methods=["POST", "DELETE"])
+    def manage_api_key() -> Any:
+        if not request.is_json:
+            return jsonify({"error": "Expected a JSON request"}), 415
+        key = secrets.token_urlsafe(32) if request.method == "POST" else None
+        store.set_api_key_digest(hashlib.sha256(key.encode()).hexdigest() if key else None)
+        response = jsonify({"api_key": key})
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     @app.post("/api/auth/password")
     def update_auth_password() -> Any:
         nonlocal password_hash, auth_mode
@@ -686,29 +735,41 @@ def create_app(db_path: str | None = None) -> Flask:
             instance_id = 0
         try:
             arr_url = _normalize_arr_url(payload.get("arr_url"), app_type, instance_id or 1)
+            parts = urlsplit(arr_url)
+            if parts.netloc.endswith(":"):
+                raise ValueError("Missing port after the colon. Enter a port number or remove the colon.")
+            if arr_url and not parts.hostname:
+                raise ValueError("Enter the server hostname or IP address.")
+            try:
+                port = parts.port
+            except ValueError:
+                raise ValueError("Enter a port number between 1 and 65535.") from None
+            if port == 0:
+                raise ValueError("Enter a port number between 1 and 65535.")
         except ValueError as exc:
-            return jsonify({"ok": False, "error": str(exc)}), 400
+            return jsonify({"ok": False, "error": str(exc), "field": "address"}), 400
         if not arr_url:
-            return jsonify({"ok": False, "error": "Arr URL is required"}), 400
+            return jsonify({"ok": False, "field": "address", "error": "Enter the server address."}), 400
 
         api_key = str(payload.get("arr_api_key") or "").strip()
         if not api_key and instance_id > 0:
             api_key = str(store.get_arr_api_key(app_type, instance_id) or "").strip()
         if not api_key:
-            return jsonify({"ok": False, "error": "API key is required to test this connection"}), 400
+            return jsonify({"ok": False, "field": "key", "error": "API key is required to test this connection"}), 400
 
         cfg = _get_config()
         client = ArrClient(
             name=app_type,
             config=ArrConfig(enabled=True, url=arr_url, api_key=api_key),
-            timeout_seconds=max(5, int(cfg.app.request_timeout_seconds or 30)),
+            timeout_seconds=min(3, max(1, int(cfg.app.request_timeout_seconds or 3))),
             verify_ssl=bool(cfg.app.verify_ssl),
             logger=logger,
         )
         try:
             status = client.fetch_system_status()
         except ArrRequestError as exc:
-            return jsonify({"ok": False, "error": str(exc)}), 502
+            field, message = _connection_failure(exc, arr_url, app_type)
+            return jsonify({"ok": False, "field": field, "error": message}), 502
 
         display_name = str(
             status.get("instanceName")
@@ -723,6 +784,7 @@ def create_app(db_path: str | None = None) -> Flask:
                 jsonify(
                     {
                         "ok": False,
+                        "field": "address",
                         "error": f"Connected, but this looks like {detected_app.title()} instead of {app_type.title()}",
                         "name": display_name,
                         "version": version,
@@ -742,6 +804,8 @@ def create_app(db_path: str | None = None) -> Flask:
 
     item_meta_cache: dict[tuple[str, int, str], tuple[float, dict[str, str]]] = {}
     item_meta_cache_lock = threading.Lock()
+    # Keep slow external metadata lookups from occupying every HTTP worker.
+    item_meta_request_slots = threading.BoundedSemaphore(2)
     media_backfill_lock = threading.Lock()
     media_backfill_last_started = 0.0
     media_backfill_loop_started = False
@@ -1080,24 +1144,11 @@ def create_app(db_path: str | None = None) -> Flask:
         t.start()
         return True
 
-    def _sleep_until(iso: str | None, max_seconds: float = 300.0, heartbeat_seconds: float = 30.0) -> None:
-        if not iso:
-            time.sleep(1.0)
-            return
-        try:
-            dt = datetime.fromisoformat(str(iso))
-        except ValueError:
-            time.sleep(1.0)
-            return
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        while True:
-            now = datetime.now(timezone.utc)
-            seconds = max(0.0, (dt.astimezone(timezone.utc) - now).total_seconds())
-            if seconds <= 0:
-                return
-            store.set_scheduler_heartbeat()
-            time.sleep(min(seconds, max_seconds, heartbeat_seconds))
+    def _wait_for_schedule(deadline: datetime) -> None:
+        # Return to the instance loop at each heartbeat so manual runs and
+        # configuration changes can replace the deadline while it sleeps.
+        seconds = (deadline - datetime.now(timezone.utc)).total_seconds()
+        time.sleep(max(0.0, min(seconds, 30.0)))
 
     def _instance_sleep_window_enabled(inst: ArrSyncInstanceConfig) -> bool:
         value = getattr(inst, "quiet_hours_enabled", None)
@@ -1128,8 +1179,9 @@ def create_app(db_path: str | None = None) -> Flask:
                     )
                     if quiet_end_utc:
                         quiet_iso = quiet_end_utc.isoformat()
-                        store.set_next_sync_time(app_type, instance_id, quiet_iso)
-                        _sleep_until(quiet_iso)
+                        if store.get_next_sync_time(app_type, instance_id) != quiet_iso:
+                            store.set_next_sync_time(app_type, instance_id, quiet_iso)
+                        _wait_for_schedule(quiet_end_utc)
                         continue
 
                 next_sync = store.get_next_sync_time(app_type, instance_id)
@@ -1139,7 +1191,7 @@ def create_app(db_path: str | None = None) -> Flask:
                         if dt.tzinfo is None:
                             dt = dt.replace(tzinfo=timezone.utc)
                         if datetime.now(timezone.utc) < dt.astimezone(timezone.utc):
-                            _sleep_until(next_sync)
+                            _wait_for_schedule(dt)
                             continue
                     except ValueError:
                         pass
@@ -1152,6 +1204,10 @@ def create_app(db_path: str | None = None) -> Flask:
                     engine.run_instance(
                         app_type=app_type, instance_id=instance_id, force=False, progress_cb=_progress_cb
                     )
+                except Exception:
+                    retry_at = datetime.now(timezone.utc) + timedelta(seconds=5)
+                    store.set_next_sync_time(app_type, instance_id, retry_at.isoformat())
+                    raise
                 finally:
                     run_lock.release()
             except ArrRequestError as exc:
@@ -1420,7 +1476,12 @@ def create_app(db_path: str | None = None) -> Flask:
             instance_id = 0
         if app_type not in ("radarr", "sonarr") or instance_id <= 0 or not item_key:
             return jsonify({"error": "Invalid item"}), 404
-        meta = _resolve_item_meta(_get_config(), app_type, instance_id, item_key)
+        if not item_meta_request_slots.acquire(blocking=False):
+            return jsonify({"error": "Media lookups busy"}), 503, {"Retry-After": "1"}
+        try:
+            meta = _resolve_item_meta(_get_config(), app_type, instance_id, item_key)
+        finally:
+            item_meta_request_slots.release()
         if not meta.get("item_url") and not meta.get("cover_url"):
             return jsonify({"error": "Item link unavailable"}), 404
         return jsonify(meta)

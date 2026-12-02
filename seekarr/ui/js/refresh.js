@@ -41,6 +41,14 @@
 
 
       const instances = Array.isArray(data.config?.instances) ? data.config.instances : [];
+      if (Array.isArray(data.config?.instances) && !instances.length) window.openOnboarding?.();
+      for (const app of ['radarr', 'sonarr']) {
+        const badge = document.getElementById(`nav-count-${app}`);
+        if (!badge) continue;
+        const count = instances.filter(inst => String(inst.app || '').toLowerCase() === app).length;
+        badge.textContent = String(count);
+        badge.hidden = count === 0;
+      }
       const dashboardInstances = instances.filter(inst =>
         !!inst.enabled &&
         !!String(inst.arr_url || '').trim() &&
@@ -48,6 +56,9 @@
       );
       const cards = document.getElementById('instance-cards');
       cards.setAttribute('data-count', String(dashboardInstances.length));
+      const expandedInstances = new Set(Array.from(cards.querySelectorAll('details[data-instance-key][open]'), el => el.dataset.instanceKey));
+      const focusedDetailsKey = document.activeElement?.matches('details[data-instance-key] > summary')
+        ? document.activeElement.parentElement.dataset.instanceKey : '';
       cards.innerHTML = '';
       const addInstanceTile = (app, label, sub) => `
         <button class="settings-add-tile dashboard-add-instance-tile" data-dashboard-add-instance="${safe(app)}" type="button">
@@ -67,20 +78,23 @@
         </div>
       `;
       if (!instances.length) {
-        cards.innerHTML = `<div class="card empty-state-card"><div class="section-head empty-state-head"><h3>No Instances Configured</h3><div class="subline">Open Configuration to add Radarr or Sonarr.</div></div>${addInstanceTiles}</div>`;
+        cards.innerHTML = `<div class="card empty-state-card"><div class="section-head empty-state-head"><h3>Welcome to Seekarr</h3><div class="subline">Connect your first server to schedule searches for missing movies or episodes. Choose the service you want to set up first.</div></div>${addInstanceTiles}</div>`;
       } else if (!dashboardInstances.length) {
-        cards.innerHTML = `<div class="card empty-state-card"><div class="section-head empty-state-head"><h3>No Ready Instances</h3><div class="subline">Open Configuration to add Radarr or Sonarr. Enable an instance and add its Arr URL and API key.</div></div>${addInstanceTiles}</div>`;
+        cards.innerHTML = `<div class="card empty-state-card"><div class="section-head empty-state-head"><h3>Connect your first server</h3><div class="subline">Choose a service to finish its connection settings. Enable the instance when you’re ready for scheduled searches.</div></div>${addInstanceTiles}</div>`;
       }
+      const appIcon = (app) => app === 'sonarr'
+        ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"></rect><polyline points="17 2 12 7 7 2"></polyline></svg>'
+        : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="2.18"></rect><line x1="7" y1="2" x2="7" y2="22"></line><line x1="17" y1="2" x2="17" y2="22"></line><line x1="2" y1="12" x2="22" y2="12"></line><line x1="2" y1="7" x2="7" y2="7"></line><line x1="2" y1="17" x2="7" y2="17"></line><line x1="17" y1="17" x2="22" y2="17"></line><line x1="17" y1="7" x2="22" y2="7"></line></svg>';
+      let cardsHtml = '';
       for (const i of dashboardInstances) {
         const key = `${i.app}:${i.instance_id}`;
         const s = syncMap[key] || {};
         const used = Number((data.rate_status?.[key]?.used) ?? 0);
         const cap = Number(i.rate_cap ?? 0);
-        const remaining = Math.max(0, cap - used);
         const lr = (data.instance_last_run && data.instance_last_run[key]) ? data.instance_last_run[key] : null;
         const lrs = lr && lr.stats ? lr.stats : {};
         const cd = fmtCountdown(s.next_sync_time);
-        const due = (cd === 'DUE');
+        const due = Date.parse(s.next_sync_time) <= Date.now();
         const runningThis =
           !!rs.running &&
           rs.active_app_type === i.app &&
@@ -99,11 +113,10 @@
           statusClass = 'due';
         }
 
-        let note = 'Scheduled';
-        if (due) {
-          if (!alive) note = 'Due, but scheduler is OFF';
-
-          else note = 'Due, will run on the next scheduler tick';
+        let note = '';
+        if (due && !runningThis) {
+          if (rs.running) note = 'Waiting for the active run to finish';
+          else if (!alive) note = 'No recent scheduler heartbeat';
         }
         const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 0;
         const barClass = (used >= cap && cap > 0) ? 'bar cap' : 'bar';
@@ -116,64 +129,68 @@
         const dashboardUrlHtml = normalizedUrl
           ? `<a class="instance-link mono" href="${safe(normalizedUrl)}" target="_blank" rel="noopener noreferrer">${safeUrl}</a>`
           : `<span class="mono">${safeUrl}</span>`;
-        cards.innerHTML += `
-          <div class="instance-card instance-card-shell" data-app="${safe(i.app)}">
-            <div>
-              <div class="instance-head">
-                <div class="instance-main">
-                  <div class="instance-eyebrow">
-                    <svg class="instance-eyebrow-icon" width="16" height="16" fill="none" stroke="var(--accent-color)" stroke-width="2" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
-                    <span>${safe(i.app).toUpperCase()}</span>
-                  </div>
-                  <div class="instance-title">
-                    <span class="instance-name">${safe(i.instance_name)}</span>
-                    <span class="instance-id">#${safe(i.instance_id)}</span>
-                  </div>
-                  <div class="instance-meta">
-                    ${dashboardUrlHtml}
-                  </div>
+        cardsHtml += `
+          <article class="instance-card ic" data-app="${safe(i.app)}">
+            <header class="ic-head">
+              <span class="ic-app-icon" aria-hidden="true">${appIcon(String(i.app || '').toLowerCase())}</span>
+              <div class="ic-identity">
+                <div class="ic-name-row">
+                  <span class="instance-name">${safe(i.instance_name)}</span>
+                  <span class="instance-id">#${safe(i.instance_id)}</span>
+                  <span class="ic-app-label">${safe(i.app).toUpperCase()}</span>
                 </div>
-                <div class="instance-utility">
-                  ${statusHtml}
-                  <div class="instance-control-row">
-                    <button class="card-icon-btn" data-open-settings-app="${safe(i.app)}" data-open-settings-id="${safe(i.instance_id)}" type="button" title="Settings" aria-label="Settings">
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-                    </button>
-                    <button class="card-icon-btn card-icon-btn-run" data-force-app="${safe(i.app)}" data-force-id="${safe(i.instance_id)}" ${disabledAttr} type="button" title="${runTitle}" aria-label="${runTitle}">
-                      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 7.5c0-1.1 1.2-1.77 2.13-1.2l5.74 3.5c.9.55.9 1.85 0 2.4l-5.74 3.5C6.2 16.27 5 15.6 5 14.5v-7z"></path><path d="M12 7.5c0-1.1 1.2-1.77 2.13-1.2l5.74 3.5c.9.55.9 1.85 0 2.4l-5.74 3.5C13.2 16.27 12 15.6 12 14.5v-7z"></path></svg>
-                    </button>
-                  </div>
-                </div>
+
               </div>
-              <div class="countdown-block">
-                <div>
-                  <div class="big-countdown ${due ? 'due' : ''}" data-next-sync="${safe(s.next_sync_time)}">${cd}</div>
-                  <div class="subline mono countdown-meta" title="${safe(s.next_sync_time) || ''}">Next run (${safe(getTimeZoneLabel())}): ${fmtTime(s.next_sync_time) || '-'}</div>
-                  <div class="subline countdown-note ${due ? 'warn' : ''}">${note}</div>
-                </div>
+              <div class="ic-actions">
+                ${statusHtml}
+                <button class="card-icon-btn" data-open-settings-app="${safe(i.app)}" data-open-settings-id="${safe(i.instance_id)}" type="button" title="Settings" aria-label="Settings">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+                </button>
+                <button class="ic-run-btn" data-force-app="${safe(i.app)}" data-force-id="${safe(i.instance_id)}" ${disabledAttr} type="button" title="${runTitle}" aria-label="${runTitle}">
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5.5v13a1 1 0 0 0 1.52.85l10.5-6.5a1 1 0 0 0 0-1.7L8.52 4.65A1 1 0 0 0 7 5.5z"></path></svg>
+                  <span>Run now</span>
+                </button>
               </div>
-              <div class="rate-panel">
-                <div class="subline rate-row">
-                  <span>Rate window (${safe(i.rate_window_minutes)}m)</span>
-                  <span class="mono rate-value">${used} / ${cap}</span>
-                </div>
-                <div class="progress progress-slim">
+            </header>
+            <div class="ic-body">
+              <div class="ic-countdown">
+                <div class="ic-label">${runningThis ? 'Current run' : 'Scheduled run'}</div>
+                <div class="big-countdown ${due && !runningThis ? 'due' : ''}" ${!runningThis && cd ? `data-next-sync="${safe(s.next_sync_time)}"` : ''}>${runningThis ? 'Running' : cd || 'Pending'}</div>
+
+                ${note ? `<div class="countdown-note warn">${note}</div>` : ''}
+              </div>
+              <div class="ic-rate">
+                <div class="ic-label">Rate window (${safe(i.rate_window_minutes)}m)</div>
+                <div class="ic-rate-value"><span class="mono rate-value">${used}</span><span class="ic-rate-cap mono">/ ${cap}</span></div>
+                <div class="progress">
                   <div class="${barClass}" style="width:${pct}%;"></div>
                 </div>
+
               </div>
             </div>
-            <div class="instance-metrics">
-              <div class="kv metrics-grid">
-                <div><div class="k">Wanted</div><div class="v text-strong">${safe(lrs.wanted_count ?? '-')}</div></div>
-                <div><div class="k">Triggered</div><div class="v text-success text-strong">${safe(lrs.actions_triggered ?? '-')}</div></div>
-                <div><div class="k">Interval</div><div class="v">${safe(i.interval_minutes)}m</div></div>
-                <div><div class="k">Retry</div><div class="v">${safe(i.item_retry_hours)}h</div></div>
-                <div><div class="k k-nowrap">Last Sync</div><div class="v mono metric-time">${fmtTime(s.last_sync_time) || '-'}</div></div>
-                <div><div class="k">Window</div><div class="v">${safe(i.rate_window_minutes)}m</div></div>
+            <details class="ic-details" data-instance-key="${safe(key)}" ${expandedInstances.has(key) ? 'open' : ''}>
+              <summary>Details</summary>
+              <div class="ic-detail-content">
+                <div class="instance-meta">${dashboardUrlHtml}</div>
+                ${!runningThis && cd ? `<div class="subline mono">Scheduled for ${safe(fmtTime(s.next_sync_time))} (${safe(getTimeZoneLabel())})</div>` : ''}
+                <div class="ic-rate-foot">${pct}% of searches used</div>
+                <dl class="ic-stats">
+              <div><dt>Wanted</dt><dd>${safe(lrs.wanted_count ?? '-')}</dd></div>
+              <div><dt>Triggered</dt><dd class="text-success">${safe(lrs.actions_triggered ?? '-')}</dd></div>
+              <div><dt>Interval</dt><dd>${safe(i.interval_minutes)}m</dd></div>
+              <div><dt>Retry</dt><dd>${safe(i.item_retry_hours)}h</dd></div>
+              <div><dt>Window</dt><dd>${safe(i.rate_window_minutes)}m</dd></div>
+              <div class="ic-stat-wide"><dt>Last Sync</dt><dd class="mono metric-time">${fmtTime(s.last_sync_time) || '-'}</dd></div>
+                </dl>
               </div>
-            </div>
-          </div>
+            </details>
+          </article>
         `;
+      }
+      if (cardsHtml) cards.innerHTML = cardsHtml;
+      if (focusedDetailsKey) {
+        const focused = Array.from(cards.querySelectorAll('details[data-instance-key]')).find(el => el.dataset.instanceKey === focusedDetailsKey);
+        focused?.querySelector('summary')?.focus({ preventScroll: true });
       }
 
       renderHistorySection(data, instances);

@@ -2,14 +2,14 @@
       if (!iso) return '';
       const t = Date.parse(iso);
       if (!Number.isFinite(t)) return '';
-      const diff = Math.floor((t - Date.now()) / 1000);
-      if (diff <= 0) return 'DUE';
+      const remaining = t - Date.now();
+      const diff = Math.ceil(Math.abs(remaining) / 1000);
       const h = Math.floor(diff / 3600);
       const m = Math.floor((diff % 3600) / 60);
       const s = diff % 60;
-      if (h > 0) return `${h}h ${m}m`;
-      if (m > 0) return `${m}m ${s}s`;
-      return `${s}s`;
+      const duration = h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m ${s}s` : `${s}s`;
+      if (remaining === 0) return 'Now';
+      return remaining > 0 ? `In ${duration}` : `${duration} ago`;
     }
 
     function tickCountdowns() {
@@ -18,7 +18,7 @@
         const cd = fmtCountdown(iso);
         el.textContent = cd;
         if (el.classList.contains('big-countdown')) {
-          el.classList.toggle('due', cd === 'DUE');
+          el.classList.toggle('due', Date.parse(iso) <= Date.now());
         }
       });
     }

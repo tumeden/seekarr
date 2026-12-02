@@ -97,42 +97,54 @@
         radarr: (instances || []).filter(inst => String(inst.app || '').toLowerCase() === 'radarr').length,
         sonarr: (instances || []).filter(inst => String(inst.app || '').toLowerCase() === 'sonarr').length,
       };
-      const tabButton = (key, label) => {
-        const suffix = counts[key] ? ` (${counts[key]})` : '';
+      const icons = {
+        global: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg>',
+        radarr: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="2.18"></rect><line x1="7" y1="2" x2="7" y2="22"></line><line x1="17" y1="2" x2="17" y2="22"></line><line x1="2" y1="12" x2="22" y2="12"></line></svg>',
+        sonarr: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"></rect><polyline points="17 2 12 7 7 2"></polyline></svg>',
+      };
+      const tabButton = (key, label, sub) => {
         const active = window.settingsActiveTab === key ? 'active' : '';
-        return `<button class="tab-btn settings-tab-btn ${active}" onclick="window.settingsActiveTab='${key}'; window.updateSettingsTabs(window.settingsInstances); return false;">${label}${suffix}</button>`;
+        const countHtml = key === 'global' ? '' : `<span class="settings-nav-count mono">${counts[key] || 0}</span>`;
+        return `<button class="tab-btn settings-tab-btn settings-nav-item ${active}" type="button" aria-pressed="${active ? 'true' : 'false'}" onclick="window.settingsActiveTab='${key}'; window.updateSettingsTabs(window.settingsInstances); return false;">
+          <span class="settings-nav-icon">${icons[key]}</span>
+          <span class="settings-nav-copy"><span class="settings-nav-title">${label}</span><span class="settings-nav-sub">${sub}</span></span>
+          ${countHtml}
+        </button>`;
       };
 
       tabsWrap.innerHTML = [
-        `<button class="tab-btn settings-tab-btn ${window.settingsActiveTab === 'global' ? 'active' : ''}" onclick="window.settingsActiveTab='global'; window.updateSettingsTabs(window.settingsInstances); return false;">Global Settings</button>`,
-        tabButton('radarr', 'Radarr'),
-        tabButton('sonarr', 'Sonarr'),
+        tabButton('global', 'Global Settings', 'Display, history, cache'),
+        tabButton('radarr', 'Radarr', 'Movie servers'),
+        tabButton('sonarr', 'Sonarr', 'Series servers'),
       ].join('');
 
       document.querySelectorAll('.settings-tab-content').forEach(el => {
         el.style.display = (el.id === `settings-tab-${window.settingsActiveTab}`) ? 'block' : 'none';
       });
+
+      // Keep the sidebar's Settings items in step with the active panel.
+      const inSettings = document.getElementById('section-settings')?.classList.contains('active');
+      document.querySelectorAll('.nav-control[data-settings-tab]').forEach(a => {
+        a.classList.toggle('active', !!inSettings && a.getAttribute('data-settings-tab') === window.settingsActiveTab);
+      });
+      ['radarr', 'sonarr'].forEach(app => {
+        const badge = document.getElementById(`nav-count-${app}`);
+        if (!badge) return;
+        badge.textContent = String(counts[app] || 0);
+        badge.hidden = !Array.isArray(instances) || !counts[app];
+      });
+      const pageTitles = { global: 'Global settings', radarr: 'Radarr', sonarr: 'Sonarr' };
+      if (inSettings) {
+        const title = pageTitles[window.settingsActiveTab] || pageTitles.global;
+        const titleEl = document.getElementById('page-title');
+        if (titleEl) titleEl.textContent = title;
+        document.title = `${title} · Seekarr`;
+      }
     };
     function renderSettingsCards(instances) {
       const wrap = document.getElementById('settings-instance-cards');
       wrap.innerHTML = '';
       window.settingsInstances = sortSettingsInstances(instances);
-
-      function renderAddTile(app) {
-        const label = app === 'radarr' ? 'Radarr' : 'Sonarr';
-        const sub = app === 'radarr' ? 'Add a movie server' : 'Add a series server';
-        return `
-          <button class="settings-add-tile settings-add-server-card" data-add-instance="${app}" type="button">
-            <span class="settings-add-tile-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>
-            </span>
-            <span class="settings-add-tile-copy">
-              <span class="settings-add-tile-title">Add ${label}</span>
-              <span class="settings-add-tile-sub">${sub}</span>
-            </span>
-          </button>
-        `;
-      }
 
       function renderInstanceCard(inst) {
         const key = `${inst.app}:${inst.instance_id}`;
@@ -340,35 +352,16 @@
                     : 'No URL configured'
                 }</div>
               </div>
-	              <div class="settings-server-actions">
-	                <label class="settings-switch settings-card-toggle">
-	                  <input type="checkbox" class="si_enabled" name="settings_${safe(key)}_enabled" ${inst.enabled ? 'checked' : ''}>
-	                  <span class="settings-switch-slider" aria-hidden="true"></span>
-	                  <span class="settings-switch-label">Enabled</span>
-	                </label>
-	                <button class="btn-secondary settings-card-action" type="button" data-toggle-instance-settings="1" aria-expanded="${settingsOpen ? 'true' : 'false'}" aria-controls="${detailId}">
-	                  Settings
-	                </button>
-                <button
-                  class="btn-secondary danger-soft"
-                  type="button"
-                  data-delete-instance="1"
-                  data-app="${safe(inst.app)}"
-                  data-id="${safe(inst.instance_id)}"
-                  data-name="${safe(instanceName)}"
-                >
-                  Delete
-                </button>
-              </div>
             </div>
 
             <div class="settings-connection-grid">
+              ${window.firstConnectionKey === key ? `<p class="first-connection-help" role="status">Enter the server URL that Seekarr can reach. In ${inst.app === 'radarr' ? 'Radarr' : 'Sonarr'}, copy the API key from Settings → General → Security. Paste it below and choose Test.</p>` : ''}
               <div class="field">
                 <div class="label">Instance Name ${infoIcon('Display name for this Sonarr/Radarr instance inside Seekarr.')}</div>
                 <input class="cfg si_name" name="settings_${safe(key)}_name" type="text" value="${safe(instanceName)}"/>
               </div>
               <div class="field">
-                <div class="label">Arr URL ${infoIcon('Base URL for this Sonarr/Radarr instance, including protocol and port if needed.')}</div>
+                <div class="label">Server URL ${infoIcon('Base URL for this instance, including protocol and port if needed.')}</div>
                 <input class="cfg mono si_url" name="settings_${safe(key)}_url" type="text" value="${safe(inst.arr_url)}"/>
               </div>
               <div class="field">
@@ -396,6 +389,28 @@
               </div>
             </div>
 
+
+	              <div class="settings-server-actions">
+	                <label class="settings-switch settings-card-toggle">
+	                  <input type="checkbox" class="si_enabled" name="settings_${safe(key)}_enabled" ${inst.enabled ? 'checked' : ''}>
+	                  <span class="settings-switch-slider" aria-hidden="true"></span>
+	                  <span class="settings-switch-label">Enabled</span>
+	                </label>
+	                <button class="btn-secondary settings-card-action" type="button" data-toggle-instance-settings="1" aria-expanded="${settingsOpen ? 'true' : 'false'}" aria-controls="${detailId}">
+	                  Search settings
+	                </button>
+                <button
+                  class="btn-secondary danger-soft"
+                  type="button"
+                  data-delete-instance="1"
+                  data-app="${safe(inst.app)}"
+                  data-id="${safe(inst.instance_id)}"
+                  data-name="${safe(instanceName)}"
+                >
+                  Delete
+                </button>
+              </div>
+
             <div class="settings-instance-settings" id="${detailId}" ${settingsOpen ? '' : 'hidden'}>
               <div class="settings-instance-settings-card" role="dialog" aria-modal="true" aria-labelledby="${detailId}-title">
                 <div class="settings-instance-settings-head">
@@ -404,11 +419,7 @@
                     <div class="subline">${safe(inst.app).toUpperCase()} instance #${safe(inst.instance_id)}</div>
                   </div>
                   <div class="settings-modal-head-actions">
-                    <div class="settings-modal-search-types" aria-label="Search types">
-                      <label class="tog subline settings-toggle-chip" title="Search for missing items"><input type="checkbox" class="si_missing" name="settings_${safe(key)}_missing" ${inst.search_missing ? 'checked' : ''}> Missing</label>
-                      <label class="tog subline settings-toggle-chip" title="Search for upgrades"><input type="checkbox" class="si_cutoff" name="settings_${safe(key)}_cutoff" ${inst.search_cutoff_unmet ? 'checked' : ''}> Upgrades</label>
-                    </div>
-                    <button class="icon-btn settings-modal-close" type="button" title="Close settings" data-close-instance-settings="1">
+                    <button class="icon-btn settings-modal-close" type="button" title="Close settings" aria-label="Close settings" data-close-instance-settings="1">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true">
                         <path d="M18 6 6 18"></path>
                         <path d="m6 6 12 12"></path>
@@ -428,7 +439,10 @@
                   <h4 class="settings-panel-title">Search Behavior</h4>
                   <div class="subline settings-panel-help">Choose what Seekarr searches and how many actions it can take.</div>
                 </div>
-                <div class="settings-panel-body">${behaviorUi}</div>
+                <div class="settings-panel-body"><div class="settings-modal-search-types" aria-label="Search types">
+                      <label class="tog subline settings-toggle-chip" title="Search for missing items"><input type="checkbox" class="si_missing" name="settings_${safe(key)}_missing" ${inst.search_missing ? 'checked' : ''}> Missing</label>
+                      <label class="tog subline settings-toggle-chip" title="Search for upgrades"><input type="checkbox" class="si_cutoff" name="settings_${safe(key)}_cutoff" ${inst.search_cutoff_unmet ? 'checked' : ''}> Upgrades</label>
+                    </div>${behaviorUi}</div>
               </div>
 
               <div class="settings-panel">
@@ -462,19 +476,20 @@
 
       function renderAppTab(app) {
         const label = app === 'radarr' ? 'Radarr' : 'Sonarr';
-        const itemLabel = app === 'radarr' ? 'movie' : 'series';
         const appInstances = window.settingsInstances.filter(inst => String(inst.app || '').toLowerCase() === app);
         return `
           <div class="card settings-tab-content settings-app-card" id="settings-tab-${app}">
-            <div class="settings-app-head">
-              <div>
-                <h3>${label} Settings</h3>
-                <div class="subline">${label} connection instances used for ${itemLabel} searches.</div>
-              </div>
-            </div>
             <div class="settings-server-grid">
               ${appInstances.map(renderInstanceCard).join('')}
-              ${renderAddTile(app)}
+              <button class="settings-add-tile settings-add-server-card" data-add-instance="${app}" type="button">
+                <span class="settings-add-tile-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+                </span>
+                <span class="settings-add-tile-copy">
+                  <span class="settings-add-tile-title">Add ${label}</span>
+                  <span class="settings-add-tile-sub">Add a ${app === 'radarr' ? 'movie' : 'series'} server</span>
+                </span>
+              </button>
             </div>
           </div>
         `;
@@ -509,10 +524,35 @@
 
     async function loadSettings() {
       settingsLoaded = false;
+      const wrapper = document.getElementById('settings-content-wrapper');
+      let error = document.getElementById('settings-load-error');
+      if (!error && wrapper) {
+        error = document.createElement('div');
+        error.id = 'settings-load-error';
+        error.className = 'card';
+        error.setAttribute('role', 'alert');
+        error.hidden = true;
+        const message = document.createElement('span');
+        message.textContent = 'Could not load settings from Seekarr. Try again. ';
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'btn-secondary';
+        retry.textContent = 'Retry';
+        retry.addEventListener('click', () => loadSettings());
+        error.append(message, retry);
+        wrapper.before(error);
+      }
+      if (error) error.hidden = true;
+      let timeoutId;
+      const timeout = new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error('Settings request timed out')), 10000);
+      });
+      try {
       populateTimezoneOptions();
-      if (typeof loadAuthSettings === 'function') await loadAuthSettings();
-      const r = await apiFetch('/api/settings', { cache:'no-store' });
-      const data = await r.json();
+      if (typeof loadAuthSettings === 'function') loadAuthSettings();
+      const r = await Promise.race([apiFetch('/api/settings', { cache:'no-store' }), timeout]);
+      if (!r.ok) throw new Error('Settings request failed (' + r.status + ')');
+      const data = await Promise.race([r.json(), timeout]);
       const appCfg = data.app || {};
       document.getElementById('settings-quiet-timezone').value = String(appCfg.quiet_hours_timezone || '').trim();
       document.getElementById('settings-date-format').value = normalizeDateFormat(appCfg.date_format);
@@ -531,6 +571,12 @@
       settingsBaseline = settingsPayloadFingerprint(buildSettingsPayload());
       settingsLoaded = true;
       setSettingsDirtyState(false, '');
+      } catch (err) {
+        if (error) error.hidden = false;
+        console.error('Unable to load settings:', err);
+      } finally {
+        clearTimeout(timeoutId);
+      }
     }
 
     async function clearMediaCache() {
@@ -568,6 +614,11 @@
       try {
         if (!settingsLoaded) {
           await loadSettings();
+          if (!settingsLoaded) {
+            msg.textContent = 'Could not load settings. Please try again.';
+            settingsStatusMessage = msg.textContent;
+            return;
+          }
           msg.textContent = 'Settings loaded. Review changes and save again.';
           settingsStatusMessage = msg.textContent;
           return;
@@ -595,6 +646,13 @@
         msg.textContent = 'Saved';
         await loadSettings();
         await refresh();
+        if (window.firstConnectionKey && statusData?.config?.instances?.some(inst =>
+          `${inst.app}:${inst.instance_id}` === window.firstConnectionKey && inst.enabled && inst.arr_url && inst.api_key_set
+        )) {
+          window.firstConnectionKey = '';
+          setSection('dashboard');
+          showToast('First connection ready', 'Your instance card shows the schedule as soon as Seekarr sets its first run time.');
+        }
       } catch (e) {
         msg.textContent = 'Save failed';
         settingsStatusMessage = 'Save failed';

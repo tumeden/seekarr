@@ -1,17 +1,28 @@
     document.querySelectorAll('.nav-control').forEach(a => {
       a.addEventListener('click', (e) => {
         e.preventDefault();
+        if (a.dataset.settingsTab) window.settingsActiveTab = a.dataset.settingsTab;
         setSection(a.dataset.section);
+        if (a.dataset.section === 'settings' && typeof window.updateSettingsTabs === 'function') {
+          window.updateSettingsTabs(window.settingsInstances);
+        }
       });
     });
 
-    document.getElementById('instance-cards').addEventListener('click', (e) => {
+    document.getElementById('instance-cards').addEventListener('click', async (e) => {
       const addInstanceBtn = e.target && e.target.closest ? e.target.closest('button[data-dashboard-add-instance]') : null;
       if (addInstanceBtn) {
         const app = String(addInstanceBtn.getAttribute('data-dashboard-add-instance') || '').trim().toLowerCase();
         window.settingsActiveTab = app === 'sonarr' ? 'sonarr' : 'radarr';
         setSection('settings');
-        loadSettings();
+        await loadSettings();
+        if (!settingsLoaded) return;
+        const existing = window.settingsInstances.find(inst => inst.app === app);
+        const key = `${app}:${existing?.instance_id || nextSettingsInstanceId(app)}`;
+        window.firstConnectionKey = key;
+        if (existing) renderSettingsCards(window.settingsInstances);
+        else addSettingsInstance(app);
+        document.querySelector(`.settings-instance-card[data-key="${key}"] .si_url`)?.focus();
         return;
       }
       const settingsBtn = e.target && e.target.closest ? e.target.closest('button[data-open-settings-app]') : null;
@@ -139,6 +150,10 @@
             return;
           }
           const text = data.message || 'Connection OK';
+          const guide = card.querySelector('.first-connection-help');
+          if (guide && card.querySelector('.si_url').value.trim() === arrUrl && card.querySelector('.si_apikey').value.trim() === apiKey) {
+            guide.textContent = 'Connection verified. Turn on Enabled and choose Save configuration to start scheduling searches.';
+          }
           msg.textContent = text;
           settingsStatusMessage = text;
           showToast('Connection OK', text);
@@ -185,6 +200,10 @@
     document.getElementById('clear-media-cache')?.addEventListener('click', clearMediaCache);
     document.getElementById('section-settings').addEventListener('input', (e) => {
       const target = e.target;
+      if (target.matches('.si_url, .si_apikey')) {
+        const guide = target.closest('.settings-instance-card')?.querySelector('.first-connection-help');
+        if (guide) guide.textContent = 'Use the API key from Settings → General → Security in your server. Choose Test to check these connection details.';
+      }
       if (!target || !(target instanceof HTMLElement)) return;
       if (target.id === 'settings-history-limit') {
         const min = Number(target.getAttribute('min') || 30);

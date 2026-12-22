@@ -87,6 +87,12 @@ On your first run, choose Radarr or Sonarr on the dashboard. Enter the server UR
 
 For better-release searching, Seekarr can follow what Radarr/Sonarr already wants upgraded, check existing library items again, or combine both approaches.
 
+## Windows App
+
+Download `seekarr-<version>-windows-x64.exe` from the [latest release](https://github.com/tumeden/seekarr/releases/latest) and run it. Python and Docker are not needed. Seekarr opens in your browser and keeps running while its window is open.
+
+The app is not code signed, so Windows SmartScreen may warn you the first time. Settings and history are stored in `%LOCALAPPDATA%\Seekarr`. To reach Seekarr from other devices, start it with `--host 0.0.0.0`.
+
 ## Docker Setup
 
 You do not need to build anything. The easiest way to run Seekarr is Docker Compose.

@@ -3,32 +3,94 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Builds the Windows app for a release that already exists.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag, for example v0.7.0"
+        required: true
+        type: string
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
-  github-release:
-    runs-on: ubuntu-latest
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
     steps:
-      - name: Checkout
+      - name: Checkout packaging files
         uses: actions/checkout@v7
 
-      - name: Build release bundle
-        run: |
-          set -eux
-          VERSION="${GITHUB_REF_NAME}"
-          mkdir -p dist/seekarr
-          echo "${VERSION}" > dist/seekarr/version.txt
-          cp -a README.md requirements.txt Dockerfile docker-compose.yml dist/seekarr/
-          cp -a seekarr dist/seekarr/
-          (cd dist && zip -r "seekarr-${VERSION}.zip" seekarr)
-          (cd dist && sha256sum "seekarr-${VERSION}.zip" > "seekarr-${VERSION}.zip.sha256")
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+      - name: Checkout release source
+        uses: actions/checkout@v7
         with:
-          files: |
-            dist/seekarr-${{ github.ref_name }}.zip
-            dist/seekarr-${{ github.ref_name }}.zip.sha256
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          path: release-src
 
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install -r release-src/requirements.txt pyinstaller tzdata
+
+      - name: Build seekarr.exe
+        run: |
+          set -eu
+          echo "${RELEASE_TAG}" > version.txt
+          python -m PyInstaller --noconfirm --onefile --console \
+            --name "seekarr-${RELEASE_TAG}-windows-x64" \
+            --paths release-src \
+            --add-data "release-src/seekarr/ui;seekarr/ui" \
+            --add-data "version.txt;." \
+            --collect-data tzdata \
+            packaging/windows/seekarr_launcher.py
+
+      - name: Smoke test
+        run: |
+          set -eu
+          "./dist/seekarr-${RELEASE_TAG}-windows-x64.exe" --no-browser --port 8799 --db-path smoke/seekarr.db &
+          trap 'taskkill //F //T //IM "seekarr-${RELEASE_TAG}-windows-x64.exe" || true' EXIT
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8799/ | grep -q "<title>Seekarr"
+          for path in assets/logo.svg assets/css/styles.css assets/js/init.js assets/js/utils/common.js; do
+            curl -fsS "http://127.0.0.1:8799/${path}" > /dev/null
+          done
+          curl -fsS http://127.0.0.1:8799/api/auth/status
+          test -s smoke/seekarr.db
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist/*.exe
+          if-no-files-found: error
+
+  publish:
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          path: dist
+
+      - name: Add files to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          if ! gh release view "${RELEASE_TAG}" > /dev/null 2>&1; then
+            gh release create "${RELEASE_TAG}" --verify-tag --title "${RELEASE_TAG}" --notes ""
+          fi
+          gh release upload "${RELEASE_TAG}" dist/*.exe

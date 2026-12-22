@@ -3,13 +3,17 @@ name: Release
 on:
   push:
     tags: ["v*"]
-  # Builds the Windows app for a release that already exists.
+  # Builds the Windows app from an existing release tag.
   workflow_dispatch:
     inputs:
       tag:
         description: "Existing release tag, for example v0.7.0"
         required: true
         type: string
+      publish:
+        description: "Add the app to the release, replacing any existing copy"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -39,31 +43,31 @@ jobs:
           python-version: "3.12"
 
       - name: Install dependencies
-        run: python -m pip install -r release-src/requirements.txt pyinstaller tzdata
+        run: python -m pip install -r release-src/requirements.txt -r packaging/windows/requirements.txt
 
       - name: Build seekarr.exe
         run: |
           set -eu
           echo "${RELEASE_TAG}" > version.txt
-          python -m PyInstaller --noconfirm --onefile --console \
+          python -m PyInstaller --noconfirm --onefile --windowed \
+            --icon packaging/windows/seekarr.ico \
             --name "seekarr-${RELEASE_TAG}-windows-x64" \
             --paths release-src \
             --add-data "release-src/seekarr/ui;seekarr/ui" \
             --add-data "version.txt;." \
+            --add-data "packaging/windows/seekarr.ico;." \
             --collect-data tzdata \
-            packaging/windows/seekarr_launcher.py
+            packaging/windows/seekarr_app.py
 
       - name: Smoke test
-        run: |
-          set -eu
-          "./dist/seekarr-${RELEASE_TAG}-windows-x64.exe" --no-browser --port 8799 --db-path smoke/seekarr.db &
-          trap 'taskkill //F //T //IM "seekarr-${RELEASE_TAG}-windows-x64.exe" || true' EXIT
-          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8799/ | grep -q "<title>Seekarr"
-          for path in assets/logo.svg assets/css/styles.css assets/js/init.js assets/js/utils/common.js; do
-            curl -fsS "http://127.0.0.1:8799/${path}" > /dev/null
-          done
-          curl -fsS http://127.0.0.1:8799/api/auth/status
-          test -s smoke/seekarr.db
+        run: python packaging/windows/smoke_test.py "dist/seekarr-${RELEASE_TAG}-windows-x64.exe" screenshot.png
+
+      - name: Upload screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-screenshot
+          path: screenshot.png
 
       - name: Upload build
         uses: actions/upload-artifact@v4
@@ -74,6 +78,7 @@ jobs:
 
   publish:
     needs: windows
+    if: github.event_name == 'push' || inputs.publish
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -93,4 +98,4 @@ jobs:
           if ! gh release view "${RELEASE_TAG}" > /dev/null 2>&1; then
             gh release create "${RELEASE_TAG}" --verify-tag --title "${RELEASE_TAG}" --notes ""
           fi
-          gh release upload "${RELEASE_TAG}" dist/*.exe
+          gh release upload "${RELEASE_TAG}" dist/*.exe --clobber

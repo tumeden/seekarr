@@ -89,9 +89,11 @@ For better-release searching, Seekarr can follow what Radarr/Sonarr already want
 
 ## Windows App
 
-Download `seekarr-<version>-windows-x64.exe` from the [latest release](https://github.com/tumeden/seekarr/releases/latest) and run it. Python and Docker are not needed. Seekarr opens in your browser and keeps running while its window is open.
+Download `seekarr-<version>-windows-x64.exe` from the [latest release](https://github.com/tumeden/seekarr/releases/latest) and run it. Python and Docker are not needed.
 
-The app is not code signed, so Windows SmartScreen may warn you the first time. Settings and history are stored in `%LOCALAPPDATA%\Seekarr`. To reach Seekarr from other devices, start it with `--host 0.0.0.0`.
+Closing the window keeps Seekarr running in the system tray so scheduled searches continue. Right-click the tray icon to quit or to start Seekarr with Windows.
+
+The app is not code signed, so Windows SmartScreen may warn you the first time. Settings, history and logs are stored in `%LOCALAPPDATA%\Seekarr`. To reach Seekarr from other devices, start it with `--host 0.0.0.0`.
 
 ## Docker Setup
 

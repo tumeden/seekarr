@@ -33,7 +33,7 @@ TITLE_UPDATE = re.compile(r"(?:bump|update) (\S+) .*?to (?:[<>=~]+)?v?(\d[\w.]*)
 
 
 def run(*args: str) -> str:
-    return subprocess.run(args, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout.strip()
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout.strip("\r\n")
 
 
 def api(path: str, *args: str):

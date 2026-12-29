@@ -46,6 +46,7 @@
         cleanup_blocklist: true,
         cleanup_skip_redownload: false,
         arr_url: '',
+        arr_external_url: '',
         api_key_set: false,
       };
     }
@@ -337,6 +338,7 @@
             </div>
         `;
 
+        const browserUrl = inst.arr_external_url || inst.arr_url;
         return `
           <div class="settings-server-card settings-instance-card ${settingsOpen ? 'is-open' : ''}" data-app="${safe(inst.app)}" data-id="${safe(inst.instance_id)}" data-key="${safe(key)}">
             <div class="settings-server-head">
@@ -347,8 +349,8 @@
                   <span class="settings-instance-badge">#${safe(inst.instance_id)}</span>
                 </div>
                 <div class="subline mono settings-instance-url settings-server-url">${
-                  inst.arr_url
-                    ? `<a class="settings-instance-link" href="${safe(normalizeExternalUrl(inst.arr_url))}" target="_blank" rel="noopener noreferrer">${safe(inst.arr_url)}</a>`
+                  browserUrl
+                    ? `<a class="settings-instance-link" href="${safe(normalizeExternalUrl(browserUrl))}" target="_blank" rel="noopener noreferrer">${safe(browserUrl)}</a>`
                     : 'No URL configured'
                 }</div>
               </div>
@@ -361,8 +363,12 @@
                 <input class="cfg si_name" name="settings_${safe(key)}_name" type="text" value="${safe(instanceName)}"/>
               </div>
               <div class="field">
-                <div class="label">Server URL ${infoIcon('Base URL for this instance, including protocol and port if needed.')}</div>
+                <div class="label">Server URL ${infoIcon('URL that Seekarr uses to reach the Arr API, including protocol and port if needed.')}</div>
                 <input class="cfg mono si_url" name="settings_${safe(key)}_url" type="text" value="${safe(inst.arr_url)}"/>
+              </div>
+              <div class="field settings-external-url-field">
+                <label class="label" for="settings_${safe(key)}_external_url">External URL (optional) ${infoIcon('Browser URL for opening this instance and its items. Leave blank to use the Server URL.')}</label>
+                <input class="cfg mono si_external_url" id="settings_${safe(key)}_external_url" name="settings_${safe(key)}_external_url" type="url" value="${safe(inst.arr_external_url)}"/>
               </div>
               <div class="field">
                 <div class="label">

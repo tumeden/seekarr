@@ -7,10 +7,15 @@ const response = { config: { app: {}, instances: [{ app: 'radarr', instance_id: 
 const context = { document: { activeElement: null, getElementById(id) { return id === 'instance-cards' ? cards : id === 'recent-actions' ? actions : null; } }, apiFetch: async () => ({ status: 200, json: async () => response }), statusData: null, activeTimeZone: '', activeDateFormat: '', activeClockFormat: '', normalizeDateFormat: x => x, normalizeTimeFormat: x => x, updateRunStatusPill() {}, fmtCountdown: () => '', safe: value => String(value ?? ''), normalizeExternalUrl: value => value, getTimeZoneLabel: () => 'local', fmtTime: () => '', renderHistorySection() {}, lastRecentActionsRenderKey: '', settleActionCoverPaint() {}, hydrateActionMediaRows() {}, tickCountdowns() {} };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync('seekarr/ui/js/refresh.js', 'utf8'), context);
-context.refresh().then(() => {
+context.refresh().then(async () => {
   assert.match(cards.innerHTML, /<details class="ic-details" data-instance-key="radarr:1" open>/);
   assert.match(cards.innerHTML, /<summary>Details<\/summary>/);
   assert.match(cards.innerHTML, /data-force-app="radarr"/);
   assert.match(cards.innerHTML, /<dt>Last Sync<\/dt>/);
-  console.log('Dashboard details remain open after refresh.');
+  assert.match(cards.innerHTML, /href="http:\/\/example\.test"/);
+  response.config.instances[0].arr_external_url = 'https://media.example.test/radarr';
+  await context.refresh();
+  assert.match(cards.innerHTML, /href="https:\/\/media\.example\.test\/radarr"/);
+  assert.doesNotMatch(cards.innerHTML, /href="http:\/\/example\.test"/);
+  console.log('Dashboard details stay open and instance links prefer the external URL.');
 }).catch(error => { console.error(error); process.exitCode = 1; });

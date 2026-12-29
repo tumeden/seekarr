@@ -202,6 +202,7 @@ def test_ui_instance_settings_migrates_upgrade_scope_column(tmp_path) -> None:
         cols = {row["name"] for row in conn.execute("PRAGMA table_info(ui_instance_settings)")}
     assert "instance_name" in cols
     assert "upgrade_scope" in cols
+    assert "arr_external_url" in cols
     assert "quiet_hours_enabled" in cols
 
 

@@ -1,0 +1,99 @@
+name: Merge dev to main
+
+on:
+  workflow_dispatch:
+    inputs:
+      check_only:
+        description: "Check only. Do not merge anything."
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: ${{ github.workflow }}
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # The default token cannot merge changes to workflow files.
+      GH_TOKEN: ${{ secrets.SEEKARR_AUTOMERGE || github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: dev
+          fetch-depth: 0
+
+      - name: Look for new changes
+        id: compare
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse origin/dev)"
+          ahead="$(git rev-list --count origin/main..origin/dev)"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          echo "ahead=${ahead}" >> "$GITHUB_OUTPUT"
+          echo "dev has ${ahead} commits that are not on main." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Require passing checks on dev
+        if: steps.compare.outputs.ahead != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for workflow in quality security docker dockerfile-lint workflow-lint; do
+            for attempt in {1..60}; do
+              result="$(gh run list --workflow "${workflow}.yml" --branch dev --event push --limit 1 \
+                --json status,conclusion --jq '.[0] | if .status == "completed" then .conclusion else "running" end')"
+              [ "${result}" = "running" ] || break
+              echo "Waiting for ${workflow} (${attempt})"
+              sleep 15
+            done
+            echo "- ${workflow}: ${result}" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "${result}" != "success" ]; then
+              echo "::error::${workflow} has not passed on dev, so nothing was merged."
+              exit 1
+            fi
+          done
+
+      - name: Write the notes
+        if: steps.compare.outputs.ahead != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/draft_release.py --pull-request > "${RUNNER_TEMP}/notes.md"
+          cat "${RUNNER_TEMP}/notes.md"
+          { echo; cat "${RUNNER_TEMP}/notes.md"; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Merge dev into main
+        if: steps.compare.outputs.ahead != '0' && !inputs.check_only
+        env:
+          SHA: ${{ steps.compare.outputs.sha }}
+        run: |
+          set -euo pipefail
+          find_pr() { gh pr list --base main --head dev --state open --json number --jq '.[0].number // empty'; }
+          number="$(find_pr)"
+          if [ -z "${number}" ]; then
+            gh pr create --base main --head dev --title "Dev to Main" --body-file "${RUNNER_TEMP}/notes.md"
+            number="$(find_pr)"
+          else
+            gh pr edit "${number}" --body-file "${RUNNER_TEMP}/notes.md"
+          fi
+          # GitHub needs a moment to work out whether a new PR can be merged.
+          for attempt in {1..6}; do
+            sleep 5
+            if gh pr merge "${number}" --merge --match-head-commit "${SHA}" --subject "Dev to Main (#${number})" --body ""; then
+              echo "Merged #${number} into main. Run **Prepare release** when you are ready." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Not merged yet (${attempt})"
+          done
+          echo "::error::Could not merge #${number}. Open it on GitHub to see why."
+          exit 1

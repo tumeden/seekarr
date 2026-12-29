@@ -28,6 +28,7 @@ class ArrConfig:
     enabled: bool
     url: str
     api_key: str
+    external_url: str = ""
 
 
 @dataclass(frozen=True)

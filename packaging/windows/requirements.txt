@@ -1,0 +1,5 @@
+pyinstaller>=6.22.3
+pywebview>=6.2.1
+pystray>=0.19.5
+pillow>=13.0.0
+tzdata

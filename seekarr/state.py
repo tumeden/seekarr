@@ -153,6 +153,7 @@ class StateStore:
                     cleanup_blocklist INTEGER,
                     cleanup_skip_redownload INTEGER,
                     arr_url TEXT,
+                    arr_external_url TEXT,
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY (app_type, instance_id)
                 );
@@ -183,6 +184,8 @@ class StateStore:
             cols = {str(row["name"]).strip().lower() for row in conn.execute("PRAGMA table_info(ui_instance_settings)")}
             if "instance_name" not in cols:
                 conn.execute("ALTER TABLE ui_instance_settings ADD COLUMN instance_name TEXT")
+            if "arr_external_url" not in cols:
+                conn.execute("ALTER TABLE ui_instance_settings ADD COLUMN arr_external_url TEXT")
             if "upgrade_scope" not in cols:
                 conn.execute("ALTER TABLE ui_instance_settings ADD COLUMN upgrade_scope TEXT")
             if "quiet_hours_enabled" not in cols:
@@ -426,9 +429,9 @@ class StateStore:
                     sonarr_missing_mode, item_retry_hours, rate_window_minutes, rate_cap,
                     cleanup_enabled, cleanup_dry_run, cleanup_stuck_hours, cleanup_require_issue,
                     cleanup_remove_from_client, cleanup_blocklist, cleanup_skip_redownload,
-                    arr_url, updated_at
+                    arr_url, arr_external_url, updated_at
                 )
-                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(app_type, instance_id) DO UPDATE SET
                     instance_name=excluded.instance_name,
                     enabled=excluded.enabled,
@@ -456,6 +459,7 @@ class StateStore:
                     cleanup_blocklist=excluded.cleanup_blocklist,
                     cleanup_skip_redownload=excluded.cleanup_skip_redownload,
                     arr_url=excluded.arr_url,
+                    arr_external_url=COALESCE(excluded.arr_external_url, ui_instance_settings.arr_external_url),
                     updated_at=excluded.updated_at
                 """,
                 (
@@ -487,6 +491,7 @@ class StateStore:
                     values.get("cleanup_blocklist"),
                     values.get("cleanup_skip_redownload"),
                     values.get("arr_url"),
+                    values.get("arr_external_url"),
                     _utc_now(),
                 ),
             )
@@ -506,7 +511,7 @@ class StateStore:
                     sonarr_missing_mode, item_retry_hours, rate_window_minutes, rate_cap,
                     cleanup_enabled, cleanup_dry_run, cleanup_stuck_hours, cleanup_require_issue,
                     cleanup_remove_from_client, cleanup_blocklist, cleanup_skip_redownload,
-                    arr_url
+                    arr_url, arr_external_url
                 FROM ui_instance_settings
                 """
             ).fetchall()
@@ -544,6 +549,7 @@ class StateStore:
                 "cleanup_blocklist": row["cleanup_blocklist"],
                 "cleanup_skip_redownload": row["cleanup_skip_redownload"],
                 "arr_url": row["arr_url"],
+                "arr_external_url": row["arr_external_url"],
             }
         return out
 

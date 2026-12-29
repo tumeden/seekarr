@@ -7830,7 +7830,8 @@ body[data-section="settings"]:has(.settings-save-fab.show) #msg.run-status { bot
   gap: 14px 18px;
   padding: 0 18px 16px;
 }
-.settings-connection-grid > .field:last-child { grid-column: 1 / -1; }
+.settings-connection-grid > .field:last-child,
+.settings-connection-grid > .settings-external-url-field { grid-column: 1 / -1; }
 .first-connection-help {
   grid-column: 1 / -1;
   margin: 0;

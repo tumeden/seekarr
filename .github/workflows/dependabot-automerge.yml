@@ -10,6 +10,9 @@ permissions:
   contents: write
   pull-requests: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha }}
+
 jobs:
   automerge:
     if: github.event.workflow_run.event == 'pull_request'
@@ -47,6 +50,18 @@ jobs:
 
             if (pr.user?.login !== 'dependabot[bot]') {
               core.info(`PR #${prNumber} is not from dependabot[bot]; skipping.`);
+              core.setOutput('ok', 'false');
+              return;
+            }
+
+            if (pr.base.ref !== 'dev') {
+              core.info(`PR #${prNumber} does not target dev; skipping.`);
+              core.setOutput('ok', 'false');
+              return;
+            }
+
+            if (pr.head.sha !== headSha) {
+              core.info(`PR #${prNumber} has newer commits; skipping.`);
               core.setOutput('ok', 'false');
               return;
             }
@@ -111,50 +126,47 @@ jobs:
               return;
             }
 
-            const { data: commit } = await github.rest.repos.getCommit({
-              ...context.repo,
-              ref: headSha,
-            });
-            const message = commit.commit.message || '';
-            const updateTypeMatch = message.match(/update-type:\s*([^\s]+)/);
-            const updateType = updateTypeMatch ? updateTypeMatch[1] : '';
-
-            if (!updateType) {
-              core.info('Could not determine Dependabot update-type from commit message; skipping.');
+            // Compare the old and new versions in the diff. Merge only when every
+            // changed line is a version bump within the same major version.
+            const versionLine = /^\s*(?:-\s+)?(?:uses:\s*([^@\s]+)@v?(\d+)(?:\.\d+)*|([A-Za-z0-9._-]+)(?:\[[^\]]*\])?\s*(?:>=|==|~=)\s*(\d+)(?:\.\d+)*)\s*$/;
+            const findBlocker = () => {
+              for (const file of files) {
+                if (file.status !== 'modified' || !file.patch) return `${file.filename} is not a plain edit`;
+                const majors = { '-': [], '+': [] };
+                for (const line of file.patch.split('\n')) {
+                  if (line[0] !== '-' && line[0] !== '+') continue;
+                  const match = line.slice(1).match(versionLine);
+                  if (!match) return `unrecognized change in ${file.filename}: ${line}`;
+                  majors[line[0]].push(`${match[1] || match[3]} ${match[2] || match[4]}`);
+                }
+                const before = majors['-'].sort().join(', ');
+                const after = majors['+'].sort().join(', ');
+                if (before !== after) return `major update in ${file.filename}: ${before} -> ${after}`;
+              }
+              return '';
+            };
+            const blocker = findBlocker();
+            if (blocker) {
+              core.info(`PR #${prNumber} needs a manual review: ${blocker}`);
               core.setOutput('ok', 'false');
               return;
             }
 
-            core.info(`PR #${prNumber} eligible. update-type=${updateType}`);
+            core.info(`PR #${prNumber} is a small update with passing checks.`);
             core.setOutput('ok', 'true');
             core.setOutput('pr_number', String(prNumber));
-            core.setOutput('update_type', updateType);
-
-      - name: Auto-approve (patch/minor only)
-        if: steps.guard.outputs.ok == 'true' && contains('version-update:semver-patch version-update:semver-minor', steps.guard.outputs.update_type)
-        uses: hmarr/auto-approve-action@v4
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          pull-request-number: ${{ steps.guard.outputs.pr_number }}
 
       - name: Workflow update needs elevated token
-        if: steps.guard.outputs.ok == 'true' && contains('version-update:semver-patch version-update:semver-minor', steps.guard.outputs.update_type) && steps.guard.outputs.has_workflow_changes == 'true' && env.SEEKARR_AUTOMERGE_TOKEN == ''
+        if: steps.guard.outputs.ok == 'true' && steps.guard.outputs.has_workflow_changes == 'true' && env.SEEKARR_AUTOMERGE_TOKEN == ''
         run: |
-          echo "Dependabot PR touches .github/workflows. GitHub blocks mergePullRequest for app tokens without workflows permission."
-          echo "Set SEEKARR_AUTOMERGE (classic PAT with repo+workflow scopes or fine-grained token with Workflows write + Pull requests write) to auto-merge these PRs."
+          echo "This PR changes .github/workflows, which the default token cannot merge."
+          echo "Set SEEKARR_AUTOMERGE to a token with Contents, Pull requests and Workflows write access."
 
-      - name: Enable auto-merge (squash, workflow updates)
-        if: steps.guard.outputs.ok == 'true' && contains('version-update:semver-patch version-update:semver-minor', steps.guard.outputs.update_type) && steps.guard.outputs.has_workflow_changes == 'true' && env.SEEKARR_AUTOMERGE_TOKEN != ''
-        uses: peter-evans/enable-pull-request-automerge@v3
-        with:
-          token: ${{ env.SEEKARR_AUTOMERGE_TOKEN }}
-          pull-request-number: ${{ steps.guard.outputs.pr_number }}
-          merge-method: squash
-
-      - name: Enable auto-merge (squash)
-        if: steps.guard.outputs.ok == 'true' && contains('version-update:semver-patch version-update:semver-minor', steps.guard.outputs.update_type) && steps.guard.outputs.has_workflow_changes != 'true'
-        uses: peter-evans/enable-pull-request-automerge@v3
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          pull-request-number: ${{ steps.guard.outputs.pr_number }}
-          merge-method: squash
+      - name: Merge into dev
+        if: steps.guard.outputs.ok == 'true' && (steps.guard.outputs.has_workflow_changes != 'true' || env.SEEKARR_AUTOMERGE_TOKEN != '')
+        env:
+          GH_TOKEN: ${{ steps.guard.outputs.has_workflow_changes == 'true' && env.SEEKARR_AUTOMERGE_TOKEN || github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.guard.outputs.pr_number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: gh pr merge "${PR_NUMBER}" --squash --match-head-commit "${HEAD_SHA}"

@@ -118,21 +118,30 @@ def _normalize_instance_name(value: Any, app_type: str, instance_id: int) -> str
     return text
 
 
-def _normalize_arr_url(value: Any, app_type: str, instance_id: int) -> str:
+def _normalize_arr_url(value: Any, app_type: str, instance_id: int, *, external: bool = False) -> str:
     raw = str(value or "").strip()
     if not raw:
         return ""
+    label = f"{app_type.title()} instance #{instance_id} {'External URL' if external else 'URL'}"
     if _contains_control_chars(raw) or any(ch.isspace() for ch in raw):
-        raise ValueError(f"{app_type.title()} instance #{instance_id} URL contains invalid characters")
-    parts = urlsplit(raw)
+        raise ValueError(f"{label} contains invalid characters")
+    try:
+        parts = urlsplit(raw)
+        if external:
+            if "\\" in raw:
+                raise ValueError
+            # Accessing port validates its syntax and range.
+            _ = parts.port
+    except ValueError:
+        raise ValueError(f"{label} is invalid") from None
     if parts.scheme.lower() not in ("http", "https"):
-        raise ValueError(f"{app_type.title()} instance #{instance_id} URL must start with http:// or https://")
-    if not parts.netloc:
-        raise ValueError(f"{app_type.title()} instance #{instance_id} URL must include a hostname")
-    if parts.username or parts.password:
-        raise ValueError(f"{app_type.title()} instance #{instance_id} URL must not include embedded credentials")
-    if parts.query or parts.fragment:
-        raise ValueError(f"{app_type.title()} instance #{instance_id} URL must not include query strings or fragments")
+        raise ValueError(f"{label} must start with http:// or https://")
+    if not parts.netloc or (external and not parts.hostname):
+        raise ValueError(f"{label} must include a hostname")
+    if parts.username or parts.password or (external and parts.username is not None):
+        raise ValueError(f"{label} must not include embedded credentials")
+    if parts.query or parts.fragment or (external and any(ch in raw for ch in "?#")):
+        raise ValueError(f"{label} must not include query strings or fragments")
     normalized_path = parts.path.rstrip("/")
     return urlunsplit((parts.scheme.lower(), parts.netloc, normalized_path, "", ""))
 
@@ -248,6 +257,7 @@ def _config_view(config: RuntimeConfig, store: StateStore) -> dict[str, Any]:
             "cleanup_skip_redownload": bool(getattr(inst, "cleanup_skip_redownload", False)),
             "arr_enabled": bool(inst.enabled),
             "arr_url": inst.arr.url,
+            "arr_external_url": inst.arr.external_url,
             "api_key_set": bool(store.has_arr_api_key(app, inst.instance_id) or getattr(inst.arr, "api_key", "")),
         }
 
@@ -401,6 +411,7 @@ def create_app(db_path: str | None = None) -> Flask:
             arr=ArrConfig(
                 enabled=enabled,
                 url=str(row.get("arr_url") or "").strip(),
+                external_url=str(row.get("arr_external_url") or "").strip(),
                 api_key="",
             ),
         )
@@ -886,10 +897,23 @@ def create_app(db_path: str | None = None) -> Flask:
             cover_url=meta.get("cover_url", ""),
         )
 
-    def _scrub_missing_local_media(cfg: RuntimeConfig, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _browser_item_url(cfg: RuntimeConfig, app_type: str, instance_id: int, item_url: str) -> str:
+        if not item_url:
+            return item_url
+        inst = _find_instance(cfg, app_type, instance_id)
+        if inst is None or not inst.arr.external_url:
+            return item_url
+        # Stored item URLs end in /movie/<slug-or-id> or /series/<slug-or-id>.
+        # Replace the base only; stored URLs and cover lookups stay on the Server URL.
+        route = "movie" if app_type == "radarr" else "series"
+        match = re.search(rf"/{route}/[^/?#]+\Z", item_url)
+        return f"{inst.arr.external_url}{match.group()}" if match else item_url
+
+    def _search_actions_view(cfg: RuntimeConfig, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         out = []
         for row in rows:
             current = dict(row)
+            current["item_url"] = _browser_item_url(cfg, row["app_type"], row["instance_id"], row["item_url"])
             cover_url = str(current.get("cover_url") or "").strip()
             if cover_url and not _local_media_exists(cfg, cover_url):
                 current["cover_url"] = ""
@@ -1279,12 +1303,12 @@ def create_app(db_path: str | None = None) -> Flask:
         history_limit = _normalize_history_limit(store.get_ui_app_settings().get("history_limit"))
         search_history: dict[str, Any] = {}
         for inst in cfg.radarr_instances:
-            search_history[f"radarr:{inst.instance_id}"] = _scrub_missing_local_media(
+            search_history[f"radarr:{inst.instance_id}"] = _search_actions_view(
                 cfg,
                 store.get_recent_search_actions("radarr", inst.instance_id, history_limit),
             )
         for inst in cfg.sonarr_instances:
-            search_history[f"sonarr:{inst.instance_id}"] = _scrub_missing_local_media(
+            search_history[f"sonarr:{inst.instance_id}"] = _search_actions_view(
                 cfg,
                 store.get_recent_search_actions("sonarr", inst.instance_id, history_limit),
             )
@@ -1296,7 +1320,7 @@ def create_app(db_path: str | None = None) -> Flask:
                 "config": _config_view(cfg, store),
                 "sync_status": store.get_sync_statuses(),
                 "recent_runs": store.get_recent_runs(20),
-                "recent_actions": _scrub_missing_local_media(cfg, store.get_recent_search_actions_global(50)),
+                "recent_actions": _search_actions_view(cfg, store.get_recent_search_actions_global(50)),
                 "rate_status": rate_status,
                 "instance_last_run": instance_last_run,
                 "search_history": search_history,
@@ -1347,6 +1371,11 @@ def create_app(db_path: str | None = None) -> Flask:
 
                 instance_name = _normalize_instance_name(row.get("instance_name"), app_name, iid)
                 arr_url = _normalize_arr_url(row.get("arr_url"), app_name, iid)
+                arr_external_url = (
+                    _normalize_arr_url(row["arr_external_url"], app_name, iid, external=True)
+                    if "arr_external_url" in row
+                    else None
+                )
                 quiet_hours_enabled = _normalize_quiet_hours_enabled(row.get("quiet_hours_enabled"))
                 quiet_hours_start = _normalize_hhmm_or_empty(row.get("quiet_hours_start"), "sleep start", app_name, iid)
                 quiet_hours_end = _normalize_hhmm_or_empty(row.get("quiet_hours_end"), "sleep end", app_name, iid)
@@ -1381,6 +1410,7 @@ def create_app(db_path: str | None = None) -> Flask:
                     "cleanup_blocklist": 1 if bool(row.get("cleanup_blocklist", True)) else 0,
                     "cleanup_skip_redownload": 1 if bool(row.get("cleanup_skip_redownload", False)) else 0,
                     "arr_url": arr_url,
+                    "arr_external_url": arr_external_url,
                 }
                 store.upsert_ui_instance_settings(app_name, iid, values)
 
@@ -1479,12 +1509,13 @@ def create_app(db_path: str | None = None) -> Flask:
         if not item_meta_request_slots.acquire(blocking=False):
             return jsonify({"error": "Media lookups busy"}), 503, {"Retry-After": "1"}
         try:
-            meta = _resolve_item_meta(_get_config(), app_type, instance_id, item_key)
+            cfg = _get_config()
+            meta = _resolve_item_meta(cfg, app_type, instance_id, item_key)
         finally:
             item_meta_request_slots.release()
         if not meta.get("item_url") and not meta.get("cover_url"):
             return jsonify({"error": "Item link unavailable"}), 404
-        return jsonify(meta)
+        return jsonify({**meta, "item_url": _browser_item_url(cfg, app_type, instance_id, meta.get("item_url", ""))})
 
     @app.get("/favicon.ico")
     def favicon() -> Any:

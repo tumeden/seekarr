@@ -281,6 +281,7 @@
           cleanup_blocklist: !!tr.querySelector('.si_cleanup_blocklist')?.checked,
           cleanup_skip_redownload: !(tr.querySelector('.si_cleanup_allow_retry')?.checked ?? true),
           arr_url: String(tr.querySelector('.si_url')?.value || '').trim(),
+          arr_external_url: String(tr.querySelector('.si_external_url')?.value || '').trim(),
           arr_api_key: String(tr.querySelector('.si_apikey')?.value || '').trim(),
         });
       });

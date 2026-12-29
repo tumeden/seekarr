@@ -237,6 +237,8 @@ http://radarr:7878
 http://sonarr:8989
 ```
 
+If your browser cannot resolve those Docker names, set **External URL** on each instance to an HTTP(S) address your browser can reach, such as `https://media.example.com/radarr`. Include the reverse proxy path if you use one. Seekarr uses this address for instance and item links on the dashboard and in history; API calls and connection tests still use **Server URL**. Leave **External URL** blank to keep using the server address for links.
+
 ### 6. Stop, Start, and Update
 
 Stop Seekarr:

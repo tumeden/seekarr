@@ -124,8 +124,9 @@
         const disabledAttr = (!canForce || !!rs.running) ? 'disabled' : '';
         const runTitle = runningThis ? 'Run in progress' : (canForce ? 'Run now' : 'Run unavailable');
         const statusHtml = statusClass === 'waiting' ? '' : `<span class="status ${statusClass}">${statusText}</span>`;
-        const safeUrl = i.arr_url ? safe(i.arr_url) : 'URL not set';
-        const normalizedUrl = normalizeExternalUrl(i.arr_url);
+        const browserUrl = i.arr_external_url || i.arr_url;
+        const safeUrl = browserUrl ? safe(browserUrl) : 'URL not set';
+        const normalizedUrl = normalizeExternalUrl(browserUrl);
         const dashboardUrlHtml = normalizedUrl
           ? `<a class="instance-link mono" href="${safe(normalizedUrl)}" target="_blank" rel="noopener noreferrer">${safeUrl}</a>`
           : `<span class="mono">${safeUrl}</span>`;

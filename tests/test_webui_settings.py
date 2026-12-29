@@ -1,5 +1,8 @@
 from pathlib import Path
 
+import pytest
+
+import seekarr.webui as webui_module
 from seekarr.config import ArrConfig
 from seekarr.state import StateStore
 from seekarr.webui import create_app
@@ -609,3 +612,70 @@ def test_instance_connection_test_rejects_wrong_arr_app(monkeypatch, tmp_path: P
 
     assert tested.status_code == 400
     assert tested.get_json()["error"] == "Connected, but this looks like Radarr instead of Sonarr"
+
+
+@pytest.mark.parametrize(("app_type", "item_type"), [("radarr", "movie"), ("sonarr", "series")])
+def test_external_url_only_changes_browser_links(tmp_path, monkeypatch, app_type, item_type) -> None:
+    db_path = tmp_path / "seekarr.db"
+    monkeypatch.setattr(webui_module.threading.Thread, "start", lambda self: None)
+    client = create_app(str(db_path)).test_client()
+    headers = _bootstrap_password(client)
+    server = f"http://{app_type}:8989/internal"
+    external = f"https://media.example.test/{app_type}"
+    item_key = f"{item_type}:7"
+    item_path = f"/{item_type}/test-item"
+    cover_url = f"{server}/MediaCover/7/poster.jpg"
+    instance = {"app": app_type, "instance_id": 1, "arr_url": server}
+    store = StateStore(str(db_path))
+    store.set_arr_api_key(app_type, 1, "test-fixture")
+    store.record_search_action(app_type, 1, "Main", item_key, "missing", "Test Item", server + item_path, cover_url)
+
+    def resolve_item_meta(base_url, api_key, timeout, verify_ssl, app, key):
+        assert base_url == server
+        return {"item_url": base_url + item_path, "cover_url": cover_url}
+
+    monkeypatch.setattr(webui_module, "resolve_item_meta_by_key", resolve_item_meta)
+
+    def save(**values):
+        return client.post("/api/settings", json={"instances": [{**instance, **values}]}, headers=headers)
+
+    assert save(arr_external_url=f"  {external}/  ").status_code == 200
+    assert save().status_code == 200  # Older clients can omit the setting.
+    saved = client.get("/api/settings", headers=headers).get_json()["instances"][0]
+    assert saved["arr_url"] == server
+    assert saved["arr_external_url"] == external
+
+    status = client.get("/api/status", headers=headers).get_json()
+    assert status["config"]["instances"][0]["arr_external_url"] == external
+    assert status["recent_actions"][0]["item_url"] == external + item_path
+    assert status["search_history"][f"{app_type}:1"][0]["item_url"] == external + item_path
+    assert status["recent_actions"][0]["cover_url"] == cover_url
+    assert store.get_recent_search_actions(app_type, 1)[0]["item_url"] == server + item_path
+
+    query = {"app": app_type, "instance_id": 1, "item_key": item_key}
+    meta = client.get("/api/item_meta", query_string=query, headers=headers)
+    assert meta.get_json() == {"item_url": external + item_path, "cover_url": cover_url}
+
+    assert save(arr_external_url="").status_code == 200
+    status = client.get("/api/status", headers=headers).get_json()
+    assert status["config"]["instances"][0]["arr_external_url"] == ""
+    assert status["recent_actions"][0]["item_url"] == server + item_path
+    assert (
+        client.get("/api/item_meta", query_string=query, headers=headers).get_json()["item_url"] == server + item_path
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "//media.example.test",
+        "https://:443",
+        "https://host:99999",
+        "https://@host",
+        "https://host/?q=1",
+        "https://host/#section",
+    ],
+)
+def test_external_url_rejects_invalid_browser_addresses(value) -> None:
+    with pytest.raises(ValueError, match="External URL"):
+        webui_module._normalize_arr_url(value, "radarr", 1, external=True)

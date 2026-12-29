@@ -1,4 +1,7 @@
-"""Draft the notes for the next release from the commits since the last one."""
+"""Write notes from commits: a draft of the next release, or a dev to main pull request.
+
+Run with --pull-request to print the notes for what dev has that main does not.
+"""
 
 from __future__ import annotations
 
@@ -47,7 +50,7 @@ def parse_version(tag: str) -> tuple[int, int, int]:
     return int(match[1]), int(match[2]), int(match[3])
 
 
-def list_commits(last_tag: str, ref: str) -> list[tuple[str, str, str]]:
+def list_commits(base: str, ref: str) -> list[tuple[str, str, str]]:
     log = run(
         "git",
         "log",
@@ -55,7 +58,7 @@ def list_commits(last_tag: str, ref: str) -> list[tuple[str, str, str]]:
         "--no-merges",
         "--format=%H%x1f%s%x1f%b%x1e",
         ref,
-        f"^{last_tag}",
+        f"^{base}",
         f"^{ALREADY_RELEASED}",
     )
     return [tuple(entry.strip("\n").split("\x1f")) for entry in log.split("\x1e") if entry.strip()]
@@ -115,6 +118,10 @@ def collect_changes(commits: list[tuple[str, str, str]]) -> dict[str, list[str]]
     return changes
 
 
+def format_notes(changes: dict[str, list[str]]) -> str:
+    return "\n\n".join(f"## {title}\n" + "\n".join(lines) for title, lines in changes.items() if lines)
+
+
 def new_contributors(tag: str, last_tag: str, sha: str) -> list[str]:
     fields = {"tag_name": tag, "previous_tag_name": last_tag, "target_commitish": sha}
     args = [part for key, value in fields.items() for part in ("-f", f"{key}={value}")]
@@ -126,6 +133,10 @@ def new_contributors(tag: str, last_tag: str, sha: str) -> list[str]:
 
 
 def main() -> None:
+    if "--pull-request" in sys.argv:
+        print(format_notes(collect_changes(list_commits("origin/main", "origin/dev"))))
+        return
+
     last_tag = api(f"repos/{REPO}/releases/latest")["tag_name"]
     preview = not list_commits(last_tag, "origin/main")
     ref = "origin/dev" if preview else "origin/main"
@@ -135,8 +146,8 @@ def main() -> None:
     changes = collect_changes(commits)
 
     major, minor, patch = parse_version(last_tag)
-    bigger = changes["Breaking Changes"] or changes["Features"]
-    suggested = f"{major}.{minor + 1}.0" if bigger else f"{major}.{minor}.{patch + 1}"
+    # Only a breaking change moves the middle number. Type a version to override this.
+    suggested = f"{major}.{minor + 1}.0" if changes["Breaking Changes"] else f"{major}.{minor}.{patch + 1}"
     version = parse_version(os.environ.get("VERSION", "").strip() or suggested)
     if version <= (major, minor, patch):
         raise SystemExit(f"The new version must be higher than {last_tag}.")
@@ -144,7 +155,7 @@ def main() -> None:
 
     sha = run("git", "rev-parse", ref)
     changes["New Contributors"] = new_contributors(tag, last_tag, sha)
-    notes = "\n\n".join(f"## {title}\n" + "\n".join(lines) for title, lines in changes.items() if lines)
+    notes = format_notes(changes)
     notes += f"\n\n**Full changelog:** https://github.com/{REPO}/compare/{last_tag}...{tag}\n"
 
     if preview:
